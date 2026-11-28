@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $sdkRoot = Join-Path $projectRoot '.deps/makepad'
-$revision = '105158e08c89d47f57af4621420ed68eb3a147ce'
+$revision = '2271c0eb350cedd497c84373f17ad2b0b662cb72'
 
 if (-not (Test-Path -LiteralPath $sdkRoot)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $sdkRoot -Parent) | Out-Null

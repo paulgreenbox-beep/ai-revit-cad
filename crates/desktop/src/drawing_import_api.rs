@@ -1,12 +1,22 @@
 //! Bounded, issued preview plans for the existing unified command dispatcher.
 //! The registry retains requests, never a second document or transaction history.
 use super::*;
+#[path = "cad_2d/dwg/source_import.rs"]
+mod dwg_source;
+pub(super) use dwg_source::read_acadsharp_ui_source;
+use dwg_source::*;
 use crate::file_guard::{FilePolicy, MAX_DXF_BYTES, MAX_LAB_BYTES};
 use ai_revit_core::{LabImportPreview, ProjectObjectRef};
-use drafting_interop::{ImportOptions, import_preview};
+use cad_interop::acadsharp::{
+    read_cad, AcadSharpConfig, CadDrawing, CadEntity, CadReadResult, CadSourceFormat,
+    MAX_CAD_SOURCE_BYTES,
+};
+use cad_interop::acadsharp_projection::{DwgModelRegion, extract_detail, project_space_region};
+use cad_interop::dynamic_visibility::{DynamicVisibilityRequest, edit_visibility, visibility_inventory};
+use drafting_interop::{ImportOptions, LossItem, LossSeverity, import_preview};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +33,8 @@ pub(super) fn handles(method: &str) -> bool {
             | "drawing.import.dxf.commit"
             | "drawing.import.lab.preview"
             | "drawing.import.lab.commit"
+            | "drawing.import.acadsharp.preview"
+            | "drawing.import.acadsharp.commit"
     )
 }
 
@@ -30,16 +42,21 @@ pub(super) fn handles(method: &str) -> bool {
 enum Kind {
     Dxf,
     Lab,
+    AcadSharp,
 }
 impl Kind {
     fn name(self) -> &'static str {
-        if self == Self::Dxf { "dxf" } else { "lab" }
+        match self {
+            Self::Dxf => "dxf",
+            Self::Lab => "lab",
+            Self::AcadSharp => "acadsharp",
+        }
     }
     fn limit(self) -> u64 {
-        if self == Self::Dxf {
-            MAX_DXF_BYTES
-        } else {
-            MAX_LAB_BYTES
+        match self {
+            Self::Dxf => MAX_DXF_BYTES,
+            Self::Lab => MAX_LAB_BYTES,
+            Self::AcadSharp => MAX_CAD_SOURCE_BYTES as u64,
         }
     }
 }
@@ -152,6 +169,16 @@ impl App {
         method: &str,
         params: &Value,
     ) -> Result<Value, String> {
+        self.drawing_import_request_with_read(cx, method, params, None)
+    }
+
+    pub(super) fn drawing_import_request_with_read(
+        &mut self,
+        cx: &mut Cx,
+        method: &str,
+        params: &Value,
+        completed_read: Option<CadReadResult>,
+    ) -> Result<Value, String> {
         if !handles(method) {
             return Err("unknown drawing import route".into());
         }
@@ -160,20 +187,37 @@ impl App {
         }
         let kind = if method.starts_with("drawing.import.dxf.") {
             Kind::Dxf
-        } else {
+        } else if method.starts_with("drawing.import.lab.") {
             Kind::Lab
+        } else {
+            Kind::AcadSharp
         };
         let committing = method.ends_with(".commit");
         let path = string(params, "path", 32768)?;
         let policy = FilePolicy::from_environment()?;
         let (canonical, bytes) = policy.read(Path::new(path), kind.limit())?;
         let options = parse_options(kind, params, &canonical)?;
+        let acadsharp_config = if kind == Kind::AcadSharp {
+            Some(AcadSharpConfig::from_env().map_err(|error| error.to_string())?)
+        } else {
+            None
+        };
+        let adapter_identity = acadsharp_config
+            .as_ref()
+            .map(acadsharp_config_fingerprint)
+            .transpose()?;
+        if committing
+            && kind == Kind::AcadSharp
+            && options.get("space_handle").and_then(Value::as_str).is_none()
+        {
+            return Err("commit requires the space_handle selected in the CAD preview".into());
+        }
         let requested_drawing = optional_drawing(params)?;
-        let drawing = if kind == Kind::Dxf {
+        let drawing = if kind != Kind::Lab {
             Some(
                 requested_drawing
                     .or_else(|| self.drafting_current_drawing_id())
-                    .ok_or("DXF import requires an existing drawing_id")?,
+                    .ok_or("CAD import requires an existing drawing_id")?,
             )
         } else {
             None
@@ -190,12 +234,45 @@ impl App {
             &options,
             requested_drawing,
             drawing,
+            adapter_identity.as_deref(),
         )?;
+        if let Some(read) = &completed_read {
+            let config = acadsharp_config
+                .as_ref()
+                .ok_or("a completed CAD read is valid only for AcadSharp")?;
+            validate_acadsharp_read(read, config, &options, &live, bytes.len())?;
+        }
         optional_context_guards(params, &live, !committing)?;
         let page = mapping_page_params(params)?;
 
+        // With no selected space, preview is a read-only discovery step. The
+        // next preview binds one explicit model/layout/block into Core.
+        if !committing
+            && kind == Kind::AcadSharp
+            && options.get("space_handle").and_then(Value::as_str).is_none()
+        {
+            let result = acadsharp_read_or_run(
+                completed_read,
+                acadsharp_config.as_ref().ok_or("AcadSharp configuration unavailable")?,
+                cad_source_format(&options)?,
+                &bytes,
+            )?;
+            return Ok(acadsharp_space_discovery(
+                &result,
+                space_page_params(params)?,
+            ));
+        }
+
         if !committing {
-            let plan = self.build_import_plan(kind, &bytes, &options, live, drawing)?;
+            let plan = self.build_import_plan(
+                kind,
+                &bytes,
+                &options,
+                live,
+                drawing,
+                acadsharp_config.as_ref(),
+                completed_read,
+            )?;
             let (key, plan) = registry()
                 .lock()
                 .map_err(|_| "preview registry is unavailable")?
@@ -240,7 +317,15 @@ impl App {
         if !replay {
             // Re-run the bounded adapter/allocator preview against the exact
             // current bytes/context. Caller-provided preview objects are ignored.
-            let recomputed = self.build_import_plan(kind, &bytes, &options, live, drawing)?;
+            let recomputed = self.build_import_plan(
+                kind,
+                &bytes,
+                &options,
+                live,
+                drawing,
+                acadsharp_config.as_ref(),
+                completed_read,
+            )?;
             if recomputed.commands_sha256 != plan.commands_sha256
                 || token(&recomputed.binding)? != key
             {
@@ -275,7 +360,8 @@ impl App {
         };
         Ok(
             json!({"committed":true,"preview_token":key,"receipt":receipt,"mapping":mapping,
-            "loss_report":plan.summary.get("loss_report"),"source":plan.binding,"staging":staging_policy(&plan),"idempotent_retry_plan_available":replay_available}),
+            "loss_report":plan.summary.get("loss_report"),"process_receipt":plan.summary.get("process_receipt"),
+            "source":plan.binding,"staging":staging_policy(&plan),"idempotent_retry_plan_available":replay_available}),
         )
     }
 
@@ -287,6 +373,7 @@ impl App {
         options: &Value,
         requested: Option<DrawingId>,
         target: Option<DrawingId>,
+        adapter_identity: Option<&str>,
     ) -> Result<Value, String> {
         let document = self.document.as_ref().ok_or("no document is open")?;
         Ok(
@@ -294,6 +381,7 @@ impl App {
             "canonical_path":canonical.to_string_lossy(),"file_sha256":sha256(bytes),"file_bytes":bytes.len(),"options":options,
             "document_id":document.document_uuid.to_string(),"runtime_instance_id":document.runtime_instance_id(),
             "document_epoch":self.api_document_generation,"revision":document.revision(),
+            "adapter_identity_sha256":adapter_identity,
             "requested_drawing_id":requested,"target_drawing_id":target,"active_drawing_id":self.drafting_current_drawing_id()}),
         )
     }
@@ -305,6 +393,8 @@ impl App {
         options: &Value,
         binding: Value,
         drawing: Option<DrawingId>,
+        acadsharp_config: Option<&AcadSharpConfig>,
+        completed_read: Option<CadReadResult>,
     ) -> Result<PreviewPlan, String> {
         let document = self.document.as_ref().ok_or("no document is open")?;
         let source_name = options
@@ -344,7 +434,7 @@ impl App {
                     .map(|e| e.source_handle.clone())
                     .collect(),
             )
-        } else {
+        } else if kind == Kind::Lab {
             let text = std::str::from_utf8(bytes).map_err(|_| "Lab import must be UTF-8 JSON")?;
             let LabImportPreview {
                 commands,
@@ -361,6 +451,85 @@ impl App {
                 "source_document_id":source_document_id,"source_revision":source_revision,"history_imported":history_imported,
                 "mapping_counts":mapping_counts(&mapping),"loss_report":{"critical_losses":[],"warnings":[{"code":"lab_history_not_imported","message":"Source Lab history remains external provenance; one new unified transaction imports analytic state"}]}});
             (commands, summary, Some(mapping), Vec::new())
+        } else {
+            let config = acadsharp_config.ok_or("AcadSharp configuration unavailable")?;
+            let format = cad_source_format(options)?;
+            let mut result = acadsharp_read_or_run(completed_read, config, format, bytes)?;
+            let space_handle = options
+                .get("space_handle")
+                .and_then(Value::as_str)
+                .ok_or("space_handle is required after CAD space discovery")?;
+            let dynamic_inventory = visibility_inventory(&result.drawing, space_handle);
+            let dynamic_edit = DynamicVisibilityRequest::optional(options)?
+                .map(|request| edit_visibility(&mut result.drawing, space_handle, &request)).transpose()?;
+            let mut projection = project_space_region(
+                &result.drawing,
+                space_handle,
+                source_name,
+                options.get("unit_override").and_then(Value::as_str),
+                options.get("model_region").filter(|value| !value.is_null()).map(|value| {
+                    serde_json::from_value::<DwgModelRegion>(value.clone()).map_err(|error| error.to_string())
+                }).transpose()?,
+            )?;
+            canonicalize_acadsharp_projection(&mut projection)?;
+            let target = drawing.ok_or("CAD target drawing missing")?;
+            let accepted_losses = options
+                .get("accept_critical_losses")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let batch = projection.to_batch(target, accepted_losses).and_then(|mut batch| {
+                let report = batch
+                    .source
+                    .report
+                    .as_object_mut()
+                    .ok_or("AcadSharp provenance report is not an object")?;
+                report.insert("runtime_sha256".into(), json!(result.runtime_sha256));
+                report.insert("worker_sha256".into(), json!(result.worker_sha256));
+                report.insert(
+                    "backend_library_sha256".into(),
+                    json!(result.backend_library_sha256),
+                );
+                if let Some(edit) = &dynamic_edit {
+                    report.insert("dynamic_visibility_edit_v1".into(), json!(edit));
+                }
+                Ok(batch)
+            });
+            let blocker = batch.as_ref().err().map(ToString::to_string);
+            let commands = batch
+                .map(|batch| {
+                    vec![Command::Draft(DraftCommand::ImportDraftingEntities { batch })]
+                })
+                .unwrap_or_default();
+            let selected_space = result
+                .drawing
+                .spaces
+                .iter()
+                .find(|space| space.handle.eq_ignore_ascii_case(space_handle));
+            let source_detail_inventory =
+                acadsharp_source_detail_inventory(&result.drawing, space_handle);
+            let source_handles = projection
+                .entities
+                .iter()
+                .map(|entity| entity.source_handle.clone())
+                .collect();
+            let summary = json!({"format":"acadsharp_cad_space","source_format":result.drawing.format,
+                "source_sha256":result.drawing.source_sha256,"source_bytes":result.drawing.source_bytes,
+                "cad_version":result.drawing.version,"header_units":result.drawing.units,
+                "selected_space":selected_space.map(|space|json!({"handle":space.handle,"name":bounded_text(&space.name,512).0,
+                    "name_truncated":space.name.chars().count()>512,
+                    "kind":space.kind,"layout_handle":space.layout_handle})),
+                "available_spaces_total":result.drawing.spaces.len(),
+                "dynamic_insert_properties":dynamic_inventory,"dynamic_visibility_edit":dynamic_edit,
+                "source_detail_inventory":source_detail_inventory,
+                "entity_count":projection.entities.len(),"layer_count":projection.layers.len(),
+                "decision_required":projection.decision_required,"can_apply":!commands.is_empty(),
+                "apply_blocker":blocker,"critical_losses_accepted":accepted_losses,
+                "loss_report":&projection.report,"cad_read_loss_inventory":cad_read_loss_preview(&result.drawing),
+                "process_receipt":&result.process,
+                "runtime_sha256":result.runtime_sha256,"worker_sha256":result.worker_sha256,
+                "backend_library_sha256":result.backend_library_sha256,
+                "source_fidelity":"PARTIAL_UNVERIFIED"});
+            (commands, summary, None, source_handles)
         };
         let payload = serde_json::to_vec(&commands).map_err(|e| e.to_string())?;
         let mut staged = payload.len();
@@ -433,8 +602,10 @@ fn parse_options(kind: Kind, params: &Value, canonical: &Path) -> Result<Value, 
     if let Some(object) = options.and_then(Value::as_object) {
         for key in object.keys() {
             if key != "source_name"
-                && !(kind == Kind::Dxf
+                && !(kind != Kind::Lab
                     && matches!(key.as_str(), "unit_override" | "accept_critical_losses"))
+                && !(kind == Kind::AcadSharp
+                    && matches!(key.as_str(), "format" | "space_handle" | "model_region" | "dynamic_visibility"))
             {
                 return Err(format!("unsupported import option {key}"));
             }
@@ -457,6 +628,25 @@ fn parse_options(kind: Kind, params: &Value, canonical: &Path) -> Result<Value, 
     if kind == Kind::Lab {
         return Ok(json!({"source_name":name}));
     }
+    let format = if kind == Kind::AcadSharp {
+        match options.and_then(|value| value.get("format")).and_then(Value::as_str) {
+            Some("dwg") => Some("dwg"),
+            Some("dxf") => Some("dxf"),
+            Some(_) => return Err("format must be 'dwg' or 'dxf'".into()),
+            None => match canonical
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("dwg") => Some("dwg"),
+                Some("dxf") => Some("dxf"),
+                _ => return Err("CAD source must have a .dwg or .dxf extension, or set options.format".into()),
+            },
+        }
+    } else {
+        None
+    };
     let unit = match options.and_then(|v| v.get("unit_override")) {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if !s.is_empty() && s.len() <= 64 && !s.contains('\0') => {
@@ -473,6 +663,36 @@ fn parse_options(kind: Kind, params: &Value, canonical: &Path) -> Result<Value, 
         Some(Value::Bool(v)) => *v,
         _ => return Err("accept_critical_losses must be a boolean".into()),
     };
+    if kind == Kind::AcadSharp {
+        let space_handle = match options.and_then(|value| value.get("space_handle")) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value))
+                if !value.is_empty() && value.len() <= 64 && !value.contains('\0') =>
+            {
+                Some(value.as_str())
+            }
+            _ => {
+                return Err("space_handle must be null or a nonempty string of at most 64 bytes".into());
+            }
+        };
+        let mut parsed = json!({"source_name":name,"unit_override":unit,"accept_critical_losses":critical,
+            "format":format,"space_handle":space_handle});
+        if let Some(value) = options.and_then(|options| options.get("model_region")).filter(|value| !value.is_null()) {
+            if space_handle.is_none() {
+                return Err("model_region requires a selected Model Space handle".into());
+            }
+            let region = serde_json::from_value::<DwgModelRegion>(value.clone())
+                .map_err(|error| format!("Invalid model_region: {error}"))?.validate()?;
+            parsed["model_region"] = json!(region);
+        }
+        if let Some(request) = DynamicVisibilityRequest::optional(options.unwrap_or(&Value::Null))? {
+            if space_handle.is_none() {
+                return Err("Выберите исходное пространство DWG для изменения видимости блока".into());
+            }
+            parsed["dynamic_visibility"] = json!(request);
+        }
+        return Ok(parsed);
+    }
     Ok(json!({"source_name":name,"unit_override":unit,"accept_critical_losses":critical}))
 }
 fn optional_context_guards(

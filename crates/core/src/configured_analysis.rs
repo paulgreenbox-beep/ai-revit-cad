@@ -2,7 +2,7 @@
 //! graph projection and algebra only; it never invokes a generator or solver.
 use crate::*;
 use configured_building::{configurator_error, configurator_fingerprint};
-use structural_configurator::{ConnectedAnalysisScope, DenseIdMap, InterfaceKind, SemanticId};
+use structural_configurator::{ConnectedAnalysisScope, DenseIdMap, InterfaceKind, InterfaceLoadPathStatus, SemanticId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -43,7 +43,8 @@ pub enum ConfiguratorAnalysisReadiness {
 }
 
 /// Derive closure from authoritative parameters, never from a supplied set of
-/// IDs or a potentially forged generated interface status.
+/// IDs or a potentially forged generated interface status. After validating
+/// the generated binding, include its implicit contacts in readiness checks.
 pub fn configured_analysis_readiness(
     source: &ConfiguredBuildingState,
     request: &ConfiguratorAnalysisRequest,
@@ -66,7 +67,7 @@ pub fn configured_analysis_readiness(
             authoritative_component(source, seed_section_id)
         }
     };
-    let unknown: Vec<_> = source
+    let unknown: BTreeSet<_> = source
         .building
         .interfaces
         .iter()
@@ -78,11 +79,15 @@ pub fn configured_analysis_readiness(
                 )
         })
         .map(|interface| interface.id.clone())
+        .chain(source.generated.interfaces.iter().filter(|interface| {
+            interface.status == InterfaceLoadPathStatus::InterfaceLoadPathNotVerified
+                && (selected.contains(&interface.section_a) || selected.contains(&interface.section_b))
+        }).map(|interface| interface.id.clone()))
         .collect();
     if !unknown.is_empty() {
         return Ok(
             ConfiguratorAnalysisReadiness::InterfaceLoadPathNotVerified {
-                interface_ids: unknown,
+                interface_ids: unknown.into_iter().collect(),
             },
         );
     }
@@ -178,6 +183,15 @@ pub fn configured_analysis_input(
     source: &ConfiguredBuildingState,
     request: &ConfiguratorAnalysisRequest,
 ) -> Result<ConfiguredAnalysisInput, CoreError> {
+    // Gate 2.2: independently reviewed source-bound numeric projection.
+    crate::engineering_adapter_bridge::configured_analysis_input_via_contracts(source, request)
+}
+
+/// Retained Phase 1 producer for exact source-bound projection parity.
+pub(crate) fn legacy_configured_analysis_input(
+    source: &ConfiguredBuildingState,
+    request: &ConfiguratorAnalysisRequest,
+) -> Result<ConfiguredAnalysisInput, CoreError> {
     let readiness = configured_analysis_readiness(source, request)?;
     let ConfiguratorAnalysisReadiness::Ready {
         scope,
@@ -236,7 +250,7 @@ pub fn configured_analysis_input(
         input,
     })
 }
-fn validate_dense_mapping(
+pub(super) fn validate_dense_mapping(
     source: &ConfiguredBuildingState,
     scope: &ConnectedAnalysisScope,
     ids: &DenseIdMap,
@@ -331,6 +345,16 @@ pub struct ConfiguratorReactionLedger {
     pub global_total: [f64; 6],
 }
 fn reaction_ledger(
+    source: &ConfiguredBuildingState,
+    plan: &ConfiguredAnalysisInput,
+    result: &structural_core::StructuralAnalysisResult,
+    request: &ConfiguratorAnalysisRequest,
+) -> Result<ConfiguratorReactionLedger, CoreError> {
+    // Gate 2.3 admitted this single raw boundary after exact shadow parity.
+    crate::engineering_reaction_bridge::reaction_ledger_via_contracts(source, plan, result, request)
+}
+
+pub(crate) fn legacy_reaction_ledger(
     source: &ConfiguredBuildingState,
     plan: &ConfiguredAnalysisInput,
     result: &structural_core::StructuralAnalysisResult,
@@ -521,6 +545,14 @@ fn foundation_plan(
     ))
 }
 
+/// The frame-only solver does not include detailed joint material or fastener
+/// mass, the physical effects of cuts, joint resistance, or joint strength.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ConfiguredPhysicalDetailScope {
+    FrameSelfWeightOnlyExcludesDetailedJoints,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfiguratorAnalysisSnapshot {
@@ -535,6 +567,11 @@ pub struct ConfiguratorAnalysisSnapshot {
     pub content_fingerprint: String,
 }
 impl ConfiguratorAnalysisSnapshot {
+    /// This archive's configured frame result does not verify detailed joints.
+    /// Source currentness does not expand this load or resistance scope.
+    pub fn physical_detail_scope(&self) -> ConfiguredPhysicalDetailScope {
+        ConfiguredPhysicalDetailScope::FrameSelfWeightOnlyExcludesDetailedJoints
+    }
     fn expected_fingerprint(&self) -> Result<String, CoreError> {
         configurator_fingerprint(&(
             self.schema_version,
@@ -566,7 +603,7 @@ impl ConfiguratorAnalysisSnapshot {
             ));
         }
         self.structural.validate()?;
-        let reactions = reaction_ledger(&self.source, &plan, &self.structural.structural_result)?;
+        let reactions = reaction_ledger(&self.source, &plan, &self.structural.structural_result, &self.request)?;
         if self.reactions != reactions {
             return Err(configurator_error(
                 "archive reaction ownership, group routing or exclusive/shared totals disagree",
@@ -633,7 +670,7 @@ pub fn analyze_configured_building(
 ) -> Result<ConfiguratorAnalysisSnapshot, CoreError> {
     let plan = configured_analysis_input(source, &request)?;
     let structural = analyze_foundation_structural(&plan.input, producer)?;
-    let reactions = reaction_ledger(source, &plan, &structural.structural_result)?;
+    let reactions = reaction_ledger(source, &plan, &structural.structural_result, &request)?;
     let mut foundations = Vec::new();
     for group in source.foundation_groups.values().filter(|group| {
         !group

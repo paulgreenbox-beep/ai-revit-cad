@@ -149,7 +149,10 @@ impl RelationshipIndexes {
             | OperationKind::PropertySet { class_id, .. }
             | OperationKind::ElementCreated { class_id, .. }
             | OperationKind::ElementDeleted { class_id, .. } => classes.push(class_id.clone()),
-            OperationKind::StructuralConfiguratorChanged { .. }
+            OperationKind::CadModelChanged { .. }
+            | OperationKind::JointsChanged { .. }
+            | OperationKind::SheetsChanged { .. }
+            | OperationKind::StructuralConfiguratorChanged { .. }
             | OperationKind::GeoFoundationChanged { .. }
             | OperationKind::FoundationStructuralChanged { .. }
             | OperationKind::BimChanged { .. }

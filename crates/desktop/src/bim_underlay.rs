@@ -313,6 +313,7 @@ mod tests {
                     element_ids: vec![a, b],
                     elevation_m: Some(1.),
                     coordinate_system: DraftCoordinateSystem::Xy,
+                    model_view: None,
                 },
             })],
         );

@@ -117,6 +117,8 @@ pub struct MemberProfile {
     pub provenance: Provenance,
     #[serde(default)]
     pub visualization: Option<ProfileVisual>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_admission: Option<PhysicalProfileAdmission>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +127,30 @@ pub struct ProfileVisual {
     pub depth_m: f64,
     pub web_thickness_m: f64,
     pub flange_thickness_m: f64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PhysicalProfileShape {
+    IdealizedIWithoutFillets,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PhysicalProfileDimensionSource {
+    ExistingVisualization,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PhysicalProfileAdmissionScope {
+    GeometryOnly,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicalProfileAdmission {
+    pub shape: PhysicalProfileShape,
+    pub dimension_source: PhysicalProfileDimensionSource,
+    pub dimensions_fingerprint: String,
+    pub provenance: Provenance,
+    pub scope: PhysicalProfileAdmissionScope,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

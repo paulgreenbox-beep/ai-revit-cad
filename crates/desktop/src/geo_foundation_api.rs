@@ -297,7 +297,7 @@ pub(super) fn projection(
         .map(|group| (group.foundation_id.clone(), group.input.clone())).collect()).unwrap_or_default();
     let configured_load_sources = configured.snapshots().map(|(id, snapshot)| GfConfiguredLoadSource {
         snapshot_id: id, content_fingerprint: snapshot.content_fingerprint.clone(),
-        status: configured.snapshot_status(id).unwrap_or(EngineeringSnapshotStatus::Stale),
+        status: document.configured_snapshot_status(id).unwrap_or(EngineeringSnapshotStatus::Stale),
         foundation_ids: snapshot.source.foundation_groups.keys().cloned().collect(),
     }).collect();
     for (id, snapshot, status) in &foundations {

@@ -1,0 +1,15 @@
+[package]
+name = "cad_model_projection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Source-bound transient vector projections of the current CAD scene for KM sheets"
+
+[dependencies]
+cad_scene_core = { path = "../cad_scene_core" }
+drawing_sheets = { path = "../drawing_sheets" }
+drafting_core = { path = "../drafting_core" }
+viewer_core = { path = "../../deps/viewer_core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

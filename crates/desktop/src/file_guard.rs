@@ -15,6 +15,10 @@ pub(super) struct FilePolicy {
 }
 
 impl FilePolicy {
+    pub(super) fn isolated_root(root: PathBuf) -> Result<Self, String> {
+        Self::new(vec![root.clone()], vec![root])
+    }
+
     pub(super) fn from_environment() -> Result<Self, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let output = std::env::var_os("AI_REVIT_FILE_ROOTS")
@@ -144,6 +148,16 @@ impl FilePolicy {
         Ok(parent.join(path.file_name().ok_or("output has no filename")?))
     }
 
+    /// Export to a new destination; never replaces an existing user file.
+    pub(super) fn write_new(&self, output: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+        let output = self.output(output)?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&output)
+            .map_err(|e| format!("new output {}: {e}", output.display()))?;
+        file.write_all(bytes).and_then(|_| file.sync_all())
+            .map_err(|e| format!("new output may be incomplete at {}: {e}", output.display()))?;
+        Ok(output)
+    }
+
     pub(super) fn write_atomic(&self, output: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let output = self.output(output)?;
@@ -231,6 +245,11 @@ mod tests {
             .write_atomic(Path::new("nested/file.json"), b"second")
             .unwrap();
         assert_eq!(fs::read(out.join("nested/file.json")).unwrap(), b"second");
+        policy.write_new(Path::new("new-sheet.pdf"), b"first export").unwrap();
+        assert!(policy.write_new(Path::new("new-sheet.pdf"), b"replacement").is_err());
+        assert_eq!(fs::read(out.join("new-sheet.pdf")).unwrap(), b"first export");
+        assert!(policy.write_new(&import.join("source.json"), b"replacement").is_err());
+        assert_eq!(fs::read(import.join("source.json")).unwrap(), b"source");
         assert!(!out.join("escape.json").exists());
         // Only this uniquely created fixture directory is removed.
         let resolved = root.canonicalize().unwrap();

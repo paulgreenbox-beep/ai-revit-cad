@@ -1,9 +1,32 @@
 use crate::{Aabb, Mesh, PickHit, Quat, Ray, SectionBounds, Vec3};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Stable identifier for a scene object.
 pub type ObjectId = u64;
+
+/// Opaque process-local identity for a runtime scene owner.
+///
+/// This token is not durable, does not establish geometry authority, and is
+/// not a security capability.
+#[derive(Clone, Debug)]
+pub struct SceneOwnerToken(Arc<()>);
+
+impl SceneOwnerToken {
+    /// Creates a new runtime owner identity.
+    pub fn new() -> Self {
+        Self(Arc::new(()))
+    }
+}
+
+impl PartialEq for SceneOwnerToken {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SceneOwnerToken {}
 
 /// Translation, quaternion rotation, and nonuniform scale for a scene object.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -169,6 +192,11 @@ pub struct SceneObject {
     pub color: [f32; 4],
     /// Optional renderer texture projected in object-local planar coordinates.
     pub render_texture: Option<RenderTexture>,
+    /// Opaque process-local runtime owner identity, if assigned.
+    ///
+    /// This token is not durable, does not establish geometry authority, and
+    /// is not a security capability.
+    pub runtime_owner: Option<SceneOwnerToken>,
 }
 
 /// A PNG base-color image for a renderer-backed object.
@@ -194,6 +222,7 @@ impl SceneObject {
             highlighted: false,
             color: [0.72, 0.74, 0.78, 1.0],
             render_texture: None,
+            runtime_owner: None,
         }
     }
 
@@ -465,5 +494,90 @@ impl Scene {
                 .get(id)
                 .map_or(false, |object| object.highlighted)
         });
+    }
+}
+
+#[cfg(test)]
+mod runtime_owner_tests {
+    use super::{Mesh, ObjectId, Scene, SceneObject, SceneOwnerToken, Vec3};
+    use std::collections::HashMap;
+
+    #[test]
+    fn independently_created_tokens_have_distinct_identity() {
+        assert_ne!(SceneOwnerToken::new(), SceneOwnerToken::new());
+    }
+
+    #[test]
+    fn cloning_a_token_preserves_its_identity() {
+        let token = SceneOwnerToken::new();
+        assert_eq!(token, token.clone());
+    }
+
+    #[test]
+    fn owner_map_retains_identity_across_object_replacement() {
+        let object_id: ObjectId = 42;
+        let original_token = SceneOwnerToken::new();
+        let mut scene = Scene::new();
+        let mut original = SceneObject::new(
+            object_id,
+            "original",
+            Mesh::cuboid(Vec3::new(1.0, 1.0, 1.0)),
+        );
+        original.runtime_owner = Some(original_token);
+        assert!(scene.insert(original).is_none());
+
+        let mut owner_map = HashMap::new();
+        owner_map.insert(
+            object_id,
+            scene
+                .get(object_id)
+                .and_then(|object| object.runtime_owner.clone())
+                .expect("original object has an owner"),
+        );
+        let previous = scene.insert(SceneObject::new(
+            object_id,
+            "foreign replacement",
+            Mesh::cuboid(Vec3::new(1.0, 1.0, 1.0)),
+        ));
+        drop(previous);
+
+        // The map-held strong reference keeps the old allocation alive, so a
+        // new owner cannot receive the same pointer identity (an ABA reuse).
+        let replacement_token = SceneOwnerToken::new();
+        assert_ne!(owner_map.get(&object_id), Some(&replacement_token));
+    }
+
+    #[test]
+    fn new_scene_objects_have_no_runtime_owner() {
+        let object = SceneObject::new(42, "object", Mesh::cuboid(Vec3::new(1.0, 1.0, 1.0)));
+        assert!(object.runtime_owner.is_none());
+    }
+
+    #[test]
+    fn foreign_replacement_with_same_object_id_has_no_old_owner() {
+        let object_id = 42;
+        let owner = SceneOwnerToken::new();
+        let mut scene = Scene::new();
+        let mut original = SceneObject::new(
+            object_id,
+            "original",
+            Mesh::cuboid(Vec3::new(1.0, 1.0, 1.0)),
+        );
+        original.runtime_owner = Some(owner.clone());
+        assert!(scene.insert(original).is_none());
+
+        let replacement = SceneObject::new(
+            object_id,
+            "foreign replacement",
+            Mesh::cuboid(Vec3::new(1.0, 1.0, 1.0)),
+        );
+        let previous = scene.insert(replacement).expect("original object replaced");
+        let current = scene.get(object_id).expect("replacement remains registered");
+
+        assert_eq!(previous.object_id, object_id);
+        assert_eq!(previous.runtime_owner, Some(owner));
+        assert_eq!(current.object_id, object_id);
+        assert!(current.runtime_owner.is_none());
+        assert_ne!(previous.runtime_owner, current.runtime_owner);
     }
 }

@@ -38,6 +38,19 @@ mod viewport;
 mod drafting_canvas;
 mod drafting_controller;
 mod drafting_workspace;
+mod cad_solid_ui;
+mod cad_solid_scene;
+mod cad_2d;
+mod drawing_sheets_ui;
+mod drawing_sheets_render;
+#[path = "navisworks/nwd_preview.rs"]
+mod nwd_preview;
+#[path = "navisworks/nwd_overlay.rs"]
+mod nwd_overlay;
+#[path = "navisworks/nwd_tree.rs"]
+mod nwd_tree;
+#[path = "navisworks/view_cube.rs"]
+mod nwd_view_cube;
 mod geotech;
 mod geotech_render;
 mod geotech_api;
@@ -56,6 +69,8 @@ mod drafting_allocation_probe;
 mod drawing_api;
 mod bim_underlay;
 mod file_guard;
+mod mss_file_picker;
+mod mss_table_grid;
 mod foundation_structural_ui;
 mod foundation_structural_render;
 mod foundation_structural_api;
@@ -93,6 +108,9 @@ use viewer_core::{Vec3, ViewerEvent};
 use viewport::{CadViewport, CadViewportAction, CadViewportWidgetRefExt};
 use drafting_canvas::DraftingCanvasWidgetRefExt;
 use drafting_workspace::DraftingWorkspace;
+use cad_solid_ui::SolidUi;
+use drawing_sheets_ui::DrawingSheetsUi;
+use cad_2d::dwg::cad_interop_ui::CadInteropWorkspace;
 use geotech::GeotechWorkspace;
 use geotech_circular_workspace::CircularWorkspace;
 use geotech_circular_ui_host::CircularNativeBridge;
@@ -117,6 +135,17 @@ mod native_entry {
     app_main!(App);
 }
 
+fn cad_model_history_label(command: &ai_revit_core::CadCommand) -> &'static str {
+    match command {
+        ai_revit_core::CadCommand::CreateDimension { .. } => "Создание ассоциативного размера",
+        ai_revit_core::CadCommand::UpdateDimension { .. } => "Изменение размера",
+        ai_revit_core::CadCommand::DeleteDimension { .. } => "Удаление размера",
+        ai_revit_core::CadCommand::CreateSolidFeature { .. } => "Создание параметрического тела",
+        ai_revit_core::CadCommand::UpdateSolidFeature { .. } => "Изменение параметров тела",
+        ai_revit_core::CadCommand::DeleteSolidFeature { .. } => "Удаление тела",
+    }
+}
+
 fn main() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     linux_lifecycle_wire::initialize_trusted()?;
@@ -138,6 +167,9 @@ fn main() -> Result<(), String> {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    makepad_widgets::makepad_platform::run_app(native_entry::app_main);
+    #[cfg(not(target_os = "windows"))]
     native_entry::app_main();
     #[cfg(target_os = "linux")]
     linux_lifecycle_wire::finish_process()?;
@@ -208,7 +240,7 @@ script_mod! {
         ui: Root{
             main_window := Window{
                 window.title: "AI Revit v0.5 — BIM + CAD"
-                window.inner_size: vec2(1440, 900)
+                window.inner_size: vec2(1920, 1080)
                 body +: {
                     app_view := SolidView{
                         width: Fill
@@ -233,22 +265,24 @@ script_mod! {
                             }
                             workspace_3d := Button{text: "● 3D"}
                             workspace_2d := Button{text: "2D"}
-                            workspace_engineering := Button{text: "Engineering"}
-                            workspace_circular := Button{text: "Круговой расчёт"}
-                            workspace_foundation_structural := Button{text: "Foundations / Structures"}
-                            workspace_structural_configurator := Button{text: "Steel Building Constructor"}
-                            workspace_geo_foundation := Button{text: "GEO / Foundation"}
+                            nwd_preview_toggle := Button{text: "NWD"}
                             new_document := Button{text: "Новый"}
                             open_document := Button{text: "Открыть"}
                             save_document := Button{text: "Сохранить"}
-                            undo_document := Button{text: "Отменить"}
-                            redo_document := Button{text: "Повторить"}
+                            save_document_as := Button{text: "Сохранить как…" visible: false}
                             path_input := TextInput{
                                 width: 320
                                 height: 34.0
                                 text: "ai-revit.json"
                                 empty_text: "Путь к файлу"
                             }
+                            undo_document := Button{text: "Отменить"}
+                            redo_document := Button{text: "Повторить"}
+                            workspace_engineering := Button{text: "Engineering"}
+                            workspace_circular := Button{text: "Круговой расчёт"}
+                            workspace_foundation_structural := Button{text: "Foundations / Structures"}
+                            workspace_structural_configurator := Button{text: "Steel Building Constructor"}
+                            workspace_geo_foundation := Button{text: "GEO / Foundation"}
                             }
                         }
 
@@ -316,6 +350,13 @@ script_mod! {
                                 draft_arc := Button{text: "ARC"}
                                 draft_polyline := Button{text: "PLINE"}
                                 draft_move := Button{text: "MOVE"}
+                                draft_copy := Button{text: "COPY"}
+                                draft_rotate := Button{text: "ROTATE"}
+                                draft_mirror := Button{text: "MIRROR"}
+                                draft_trim := Button{text: "TRIM"}
+                                draft_extend := Button{text: "EXTEND"}
+                                draft_offset := Button{text: "OFFSET"}
+                                draft_dimension := Button{text: "DIM"}
                                 draft_delete := Button{text: "Удалить"}
                                 draft_fit := Button{text: "Вписать"}
                                 draft_export_png := Button{text: "PNG"}
@@ -329,11 +370,19 @@ script_mod! {
                                 drawing_selector := DropDown{width: 240 labels: ["Нет чертежей"]}
                                 drawing_name_input := TextInput{width: 180 height: 30 text: "Чертёж 1"}
                                 draft_new_drawing := Button{text: "+ Чертёж"}
+                                draft_snap_toggle := Button{text: "Привязки: вкл"}
+                                draft_ortho_toggle := Button{text: "Ortho: выкл"}
+                                draft_multi_toggle := Button{text: "Выбор: один"}
+                                Label{text: "Допуск, px" draw_text.color: #x9aabba}
+                                draft_snap_tolerance := TextInput{width: 58 height: 30 text: "8"}
+                                draft_snap_status := Label{text: "Endpoint / Intersection / Midpoint / Center" draw_text.color: #x9aabba}
                                 draft_rename_drawing := Button{text: "Переименовать"}
                                 draft_bim_reference := Button{text: "+ BIM XY reference"}
                                 drafting_quality := Label{text: "analytic_2d · м" draw_text.color: #x91a0af}
                             }
                         }
+
+                        sheets_tabs := mod.widgets.DrawingSheetsTabs{}
 
                         workspace := View{
                             width: Fill
@@ -344,6 +393,7 @@ script_mod! {
                             fs_workspace := mod.widgets.FoundationStructuralWorkspace{}
                             sc_workspace := mod.widgets.StructuralConfiguratorWorkspace{}
                             gf_workspace := mod.widgets.GeoFoundationWorkspace{}
+                            sheets_workspace := mod.widgets.DrawingSheetsWorkspace{}
                             circular_parameters_host := View{
                                 width: 300 height: Fill flow: Down visible: false
                                 View{width: Fill height: 32 flow: Right spacing: 4
@@ -514,6 +564,7 @@ script_mod! {
                                 }
                             }
 
+                            cad_solid_panel := mod.widgets.CadSolidPanel{}
                             inspector_panel := SolidView{
                                 width: 350.0
                                 height: Fill
@@ -739,6 +790,110 @@ script_mod! {
                             circular_results := mod.widgets.GeotechCircularResults{visible: false}
                         }
 
+                        nwd_workspace := SolidView{
+                            width: Fill height: Fill flow: Down visible: false
+                            spacing: 8 padding: Inset{left: 12 right: 12 top: 8 bottom: 8}
+                            draw_bg.color: #x17212b
+                            View{
+                                width: Fill height: 34 flow: Right spacing: 8
+                                align: Align{y: 0.5}
+                                nwd_back := Button{text: "← К проекту"}
+                                nwd_path := TextInput{width: Fill height: 32 empty_text: "Путь к файлу .nwd"}
+                                nwd_fit := Button{text: "Вписать"}
+                                nwd_saved_view := Button{text: "Вид из файла"}
+                            }
+                            View{
+                                width: Fill height: 34 flow: Right spacing: 7
+                                align: Align{y: 0.5}
+                                nwd_pick_tool := Button{text: "Выбрать элемент"}
+                                nwd_line_tool := Button{text: "Линия XY"}
+                                nwd_open_markup := Button{text: "Открыть чертёж"}
+                            }
+                            nwd_status := Label{
+                                width: Fill height: Fit text: "Внешняя модель NWD · просмотр"
+                                draw_text.color: #xb6c6d5
+                            }
+                            nwd_item := Label{width: Fill height: Fit text: "" draw_text.color: #xf4c483}
+                            View{
+                                width: Fill height: Fill flow: Right spacing: 10
+                                SolidView{
+                                    width: 276 height: Fill flow: Down spacing: 5
+                                    padding: Inset{left: 8 right: 8 top: 8 bottom: 8}
+                                    draw_bg.color: #x202a34
+                                    Label{text: "Дерево модели"}
+                                    View{width: Fill height: Fit flow: Right spacing: 4
+                                        nwd_tree_search := TextInput{width: Fill height: 29 empty_text: "Имя объекта или слоя"}
+                                        nwd_tree_find := Button{text: "Найти"}
+                                    }
+                                    View{width: Fill height: Fit flow: Right spacing: 3
+                                        nwd_tree_home := Button{width: Fill text: "Модель"}
+                                        nwd_tree_rooms := Button{width: Fill text: "Помещения"}
+                                    }
+                                    nwd_tree_info := Label{width: Fill height: Fit text: "Откройте NWD" draw_text.color: #xb6c6d5}
+                                    nwd_tree_view := mod.widgets.NwdTree{}
+                                    Label{width: Fill text: "Ctrl+щёлчок для выбора нескольких" draw_text.color: #xb6c6d5}
+                                    View{width: Fill height: Fit flow: Right spacing: 3
+                                        nwd_tree_isolate := Button{width: Fill text: "Изолировать"}
+                                        nwd_tree_show_all := Button{width: Fill text: "Показать всё"}
+                                    }
+                                }
+                                View{
+                                    width: Fill height: Fill flow: Overlay
+                                    View{
+                                        width: Fill height: Fill align: Align{x: 0.5 y: 0.5}
+                                        nwd_frame := Image{width: Fill height: Fill fit: ImageFit.Smallest visible: false}
+                                    }
+                                    nwd_overlay_view := mod.widgets.NwdOverlay{}
+                                }
+                                SolidView{
+                                    width: 212 height: Fit flow: Down spacing: 4
+                                    padding: Inset{left: 6 right: 6 top: 6 bottom: 6}
+                                    draw_bg.color: #x202a34
+                                    nwd_cube := mod.widgets.ViewCube{
+                                        visible: false
+                                        cube_row +: {
+                                            left_arrow +: {visible: false}
+                                            right_arrow +: {visible: false}
+                                        }
+                                        cube_hint +: {text: "Щёлкните грань или угол"}
+                                    }
+                                    Label{width: Fill text: "Грани вида"}
+                                    nwd_top := Button{width: Fill text: "Сверху"}
+                                    View{width: Fill height: Fit flow: Right spacing: 3
+                                        nwd_left := Button{width: Fill text: "Слева"}
+                                        nwd_front := Button{width: Fill text: "Спереди"}
+                                        nwd_right := Button{width: Fill text: "Справа"}
+                                    }
+                                    nwd_back_view := Button{width: Fill text: "Сзади"}
+                                    nwd_bottom := Button{width: Fill text: "Снизу"}
+                                    Hr{}
+                                    Label{text: "Секущий бокс · м"}
+                                    View{width: Fill height: Fit flow: Right spacing: 4
+                                        Label{width: 22 text: "X"}
+                                        nwd_x0 := TextInput{width: Fill height: 27 empty_text: "Мин"}
+                                        nwd_x1 := TextInput{width: Fill height: 27 empty_text: "Макс"}
+                                    }
+                                    View{width: Fill height: Fit flow: Right spacing: 4
+                                        Label{width: 22 text: "Y"}
+                                        nwd_y0 := TextInput{width: Fill height: 27 empty_text: "Мин"}
+                                        nwd_y1 := TextInput{width: Fill height: 27 empty_text: "Макс"}
+                                    }
+                                    View{width: Fill height: Fit flow: Right spacing: 4
+                                        Label{width: 22 text: "Z"}
+                                        nwd_z0 := TextInput{width: Fill height: 27 empty_text: "Низ"}
+                                        nwd_z1 := TextInput{width: Fill height: 27 empty_text: "Верх"}
+                                    }
+                                    nwd_section_xy := Button{width: Fill text: "Указать XY на плане"}
+                                    nwd_section_fit := Button{width: Fill text: "По объекту в дереве"}
+                                    View{width: Fill height: Fit flow: Right spacing: 3
+                                        nwd_section_apply := Button{width: Fill text: "Применить"}
+                                        nwd_section_clear := Button{width: Fill text: "Отключить"}
+                                    }
+                                    nwd_section_status := Label{width: Fill height: Fit text: "Выключен" draw_text.color: #xb6c6d5}
+                                }
+                            }
+                        }
+
                         geotech_actions := mod.widgets.GeotechActions{visible: false}
                         circular_actions := mod.widgets.GeotechCircularActions{visible: false}
 
@@ -834,6 +989,14 @@ pub struct App {
     #[rust]
     drafting_ui: DraftingWorkspace,
     #[rust]
+    solid_ui: SolidUi,
+    #[rust]
+    drawing_sheets_ui: DrawingSheetsUi,
+    #[rust]
+    cad_interop: CadInteropWorkspace,
+    #[rust]
+    nwd_preview: nwd_preview::NwdPreview,
+    #[rust]
     geotech_ui: GeotechWorkspace,
     #[rust]
     circular_ui: CircularWorkspace,
@@ -916,7 +1079,7 @@ pub struct App {
     #[rust]
     geometry_cache: GeometryCache,
     #[rust]
-    pending_gpu_png: Option<(PathBuf, std::time::Instant)> ,
+    pending_gpu_png: Option<(PathBuf, std::time::Instant, viewport::GpuExportBinding)>,
     #[rust]
     last_rebuild: RebuildReport,
     #[rust]
@@ -939,6 +1102,10 @@ pub struct App {
     api_receiver: Option<Receiver<agent_api::ApiCommand>>,
     #[rust]
     api_poll_timer: Timer,
+    #[rust]
+    mss_picker: mss_file_picker::Picker,
+    #[rust]
+    mss_table_grid_port: Option<makepad_ai_services::port::AiServicePort>,
     #[cfg(target_os = "linux")]
     #[rust]
     proof_lifecycle: AppLifecycle,
@@ -1083,6 +1250,7 @@ impl App {
                     .map(|operation| {
                         let indent = if operation.parent.is_some() { "↳ " } else { "" };
                         let action = match &operation.kind {
+                            OperationKind::JointsChanged { .. } => "Геометрия узла КМ".to_owned(),
                             OperationKind::GeoFoundationChanged { .. } => "GEO / Foundation · изменение".to_owned(),
                             OperationKind::StructuralConfiguratorChanged { command } => match command {
                                 ai_revit_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Стальное здание · параметры и генерация".to_owned(),
@@ -1113,6 +1281,8 @@ impl App {
                                 format!("Удаление «{name}» · #{}", element_id.get())
                             }
                             OperationKind::BimChanged { action } => format!("Изменение BIM · {action}"),
+                            OperationKind::CadModelChanged { command } => cad_model_history_label(command).into(),
+                            OperationKind::SheetsChanged { .. } => "Листы чертежей".into(),
                             OperationKind::DraftingChanged { command } => format!("CAD · {}", drafting_workspace::command_label(command)),
                             OperationKind::EngineeringChanged { analysis_id, .. } => format!("Расчёт · #{}", analysis_id.get()),
                             OperationKind::EngineeringGroundChanged { ground_section_id, .. } => format!("Грунтовый разрез · #{}", ground_section_id.get()),
@@ -1183,6 +1353,7 @@ impl App {
             }
             if let Some(operation) = self.selected_operation.and_then(|id| document.operation(id)) {
                 let detail = match &operation.kind {
+                    OperationKind::JointsChanged { .. } => "Изменены геометрические параметры конструктивного узла КМ".to_owned(),
                     OperationKind::GeoFoundationChanged { .. } => "Изменены данные геологии, размещения или результата фундамента".to_owned(),
                     OperationKind::StructuralConfiguratorChanged { command } => match command {
                         ai_revit_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Изменена конфигурация и сохранена генерация стального здания".to_owned(),
@@ -1213,6 +1384,8 @@ impl App {
                         format!("Удалено: {name} · элемент #{}", element_id.get())
                     }
                     OperationKind::BimChanged { action } => format!("Изменение BIM: {action}"),
+                    OperationKind::CadModelChanged { command } => cad_model_history_label(command).into(),
+                    OperationKind::SheetsChanged { .. } => "Листы чертежей".into(),
                     OperationKind::DraftingChanged { command } => format!("CAD: {}", drafting_workspace::command_label(command)),
                     OperationKind::EngineeringChanged { analysis_id, .. } => format!("Расчёт: #{}", analysis_id.get()),
                     OperationKind::EngineeringGroundChanged { ground_section_id, .. } => format!("Грунтовый разрез: #{}", ground_section_id.get()),
@@ -2755,46 +2928,53 @@ impl App {
     }
 
     fn export_png(&mut self, cx: &mut Cx) {
+        let Some(binding) = self.sync_gpu_export_bindings(cx) else {
+            self.set_status(cx, "Экспорт PNG доступен только из поддерживаемого 3D-вида");
+            return;
+        };
         let mut path = PathBuf::from(self.path_text(cx));
         if !path.extension().and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("png")) {
             path.set_extension("png");
         }
-        if self.pending_gpu_png.is_some() {
-            if let Some(mut viewport) = self.viewport_widget(cx).borrow_mut::<CadViewport>() {
+        if let Some((_, _, previous)) = self.pending_gpu_png.take() {
+            if let Some(mut viewport) = self.gpu_export_viewport(cx, previous.workspace).borrow_mut::<CadViewport>() {
                 viewport.cancel_gpu_export(cx);
             }
         }
-        self.pending_gpu_png = Some((path, std::time::Instant::now()));
+        self.pending_gpu_png = Some((path, std::time::Instant::now(), binding));
+        self.set_status(cx, "Экспорт PNG: ожидание кадра GPU…");
         self.poll_gpu_png_export(cx);
     }
 
     fn poll_gpu_png_export(&mut self, cx: &mut Cx) {
-        let Some((path, started)) = self.pending_gpu_png.as_ref() else { return; };
+        let Some((path, started, binding)) = self.pending_gpu_png.as_ref() else { return; };
         let path = path.clone();
+        let binding = *binding;
+        if self.sync_gpu_export_bindings(cx) != Some(binding) {
+            self.pending_gpu_png = None;
+            self.set_status(cx, "Экспорт PNG отменён: документ или рабочий вид изменился");
+            return;
+        }
         if started.elapsed() > std::time::Duration::from_secs(15) {
-            if let Some(mut viewport) = self.viewport_widget(cx).borrow_mut::<CadViewport>() {
+            if let Some(mut viewport) = self.gpu_export_viewport(cx, binding.workspace).borrow_mut::<CadViewport>() {
                 viewport.cancel_gpu_export(cx);
             }
             self.pending_gpu_png = None;
             self.set_status(cx, "Ошибка экспорта PNG: превышено время ожидания кадра GPU");
             return;
         }
-        let result = self.viewport_widget(cx).borrow_mut::<CadViewport>()
-            .ok_or_else(|| "3D viewport is not ready".to_owned())
-            .and_then(|mut viewport| viewport.try_export_gpu_png(cx, &path));
+        let result = self.try_export_png_in_active_workspace(cx, &path);
         match result {
             Ok(_) => {
                 self.pending_gpu_png = None;
                 self.set_status(cx, &format!("Экспорт PNG с GPU завершён · {}", path.display()));
             }
             Err(error) if error.starts_with("GPU_FRAME_NOT_READY")
-                || error.starts_with("GPU_READBACK_PENDING") => {
-                self.set_status(cx, "Экспорт PNG: ожидание кадра GPU…");
-            }
+                || error.starts_with("GPU_READBACK_PENDING") => {}
             Err(error) => {
                 self.pending_gpu_png = None;
-                if let Some(mut viewport) = self.viewport_widget(cx).borrow_mut::<CadViewport>() {
+                if let Some(mut viewport) = self.gpu_export_viewport(cx, binding.workspace).borrow_mut::<CadViewport>() {
                     viewport.cancel_gpu_export(cx);
                 }
                 self.set_status(cx, &format!("Ошибка экспорта PNG: {error}"));
@@ -3234,6 +3414,10 @@ fn ui_wall_host(document: &Document, id: ElementId) -> Option<ElementId> {
 
 impl MatchEvent for App {
     fn handle_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        if self.nwd_preview_actions(cx, actions) {
+            return;
+        }
+        self.cad_solid_handle_actions(cx, actions);
         if [ids!(instance_override_value), ids!(type_property_value)].into_iter()
             .any(|path| self.ui.text_input(cx,path).changed(actions).is_some()) {
             self.property_editor.dirty = true;
@@ -3242,6 +3426,7 @@ impl MatchEvent for App {
             .any(|path| self.ui.text_input(cx,path).changed(actions).is_some()) {
             self.custom_property_editor.dirty = true;
         }
+        self.handle_drawing_sheets_actions(cx, actions);
         self.handle_geo_foundation_actions(cx, actions);
         self.handle_structural_configurator_actions(cx, actions);
         self.handle_foundation_structural_actions(cx, actions);
@@ -3282,6 +3467,9 @@ impl MatchEvent for App {
             }
         }
         if self.ui.button(cx, ids!(open_document)).clicked(actions) {
+            if self.mss_picker_enabled() {
+                self.start_mss_file_picker(cx, mss_file_picker::Mode::Open);
+            } else {
             #[cfg(target_os = "linux")]
             let admitted = self.gui_persistence_begin(cx,linux_geotech_gui_wire::Target::OpenDocument);
             #[cfg(not(target_os = "linux"))]
@@ -3296,6 +3484,10 @@ impl MatchEvent for App {
                 }
                 Err(error) => self.set_status(cx,&error),
             }
+            }
+        }
+        if self.ui.button(cx, ids!(save_document_as)).clicked(actions) {
+            self.start_mss_file_picker(cx, mss_file_picker::Mode::Save);
         }
         if self.ui.button(cx, ids!(save_document)).clicked(actions) {
             #[cfg(target_os = "linux")]
@@ -3311,7 +3503,7 @@ impl MatchEvent for App {
                 Err(error) => self.set_status(cx,&error),
             }
         }
-        if self.ui.button(cx, ids!(undo_document)).clicked(actions) {
+        if self.ui.button(cx, ids!(undo_document)).clicked(actions) && !self.mss_dwg_grid_history(cx, false) {
             let result = self.document.as_mut().ok_or_else(|| "no document is open".to_owned())
                 .and_then(|document| document.undo().map_err(|error| error.to_string()));
             match result {
@@ -3321,7 +3513,7 @@ impl MatchEvent for App {
                 Err(error) => self.set_status(cx, &format!("Не удалось отменить операцию: {error}")),
             }
         }
-        if self.ui.button(cx, ids!(redo_document)).clicked(actions) {
+        if self.ui.button(cx, ids!(redo_document)).clicked(actions) && !self.mss_dwg_grid_history(cx, true) {
             let result = self.document.as_mut().ok_or_else(|| "no document is open".to_owned())
                 .and_then(|document| document.redo().map_err(|error| error.to_string()));
             match result {
@@ -3445,12 +3637,21 @@ impl MatchEvent for App {
             CadViewportAction::Viewer(ViewerEvent::ObjectPicked { .. } | ViewerEvent::SelectionChanged { .. })
         ));
         if selection_changed {
-            let selected = self.viewport_widget(cx)
+            let selected = self.ui.widget(cx, ids!(viewport))
                 .borrow::<CadViewport>()
-                .and_then(|viewport| viewport.viewer().scene().selected_ids().first().copied());
-            let selected_element = selected.and_then(|object_id| {
-                self.document.as_ref()?.element(ElementId::new(object_id)).map(|element| element.id)
+                .map(|viewport| viewport.viewer().scene().selected_ids().to_vec()).unwrap_or_default();
+            let picked = viewport_actions.iter().find_map(|action| match action {
+                CadViewportAction::Viewer(ViewerEvent::ObjectPicked { hit }) => Some(hit.object_id),
+                _ => None,
             });
+            self.cad_solid_observe_viewport_selection(cx, &selected, picked);
+            let has_solid = selected.iter().any(|object_id| matches!(self.cad_solid_classify_object(cx, *object_id), cad_solid_scene::CadSceneObject::Solid(_)));
+            let selected_element = if has_solid { None } else { selected.iter().find_map(|object_id| {
+                match self.cad_solid_classify_object(cx, *object_id) {
+                    cad_solid_scene::CadSceneObject::Bim(id) => Some(id),
+                    _ => None,
+                }
+            }) };
             if let Some(id) = selected_element {
                 self.select_element(cx, id);
             } else {
@@ -3466,6 +3667,7 @@ impl MatchEvent for App {
 
     fn handle_timer(&mut self, cx: &mut Cx, event: &TimerEvent) {
         if self.api_poll_timer.is_timer(event).is_some() {
+            self.poll_nwd_preview(cx);
             self.poll_gpu_png_export(cx);
             self.poll_agent_api(cx);
             if let Err(error) = self.circular_native_poll_jobs(cx) {
@@ -3489,11 +3691,16 @@ impl AppMain for App {
         makepad_xr::script_mod(vm);
         viewport::script_mod(vm);
         drafting_canvas::script_mod(vm);
+        drawing_sheets_ui::script_mod(vm);
         geotech::script_mod(vm);
         geotech_circular_ui::script_mod(vm);
         foundation_structural_ui::script_mod(vm);
         structural_configurator_ui::script_mod(vm);
         geo_foundation_ui::script_mod(vm);
+        cad_solid_ui::script_mod(vm);
+        nwd_overlay::script_mod(vm);
+        nwd_view_cube::script_mod(vm);
+        nwd_tree::script_mod(vm);
         self::script_mod(vm)
     }
 
@@ -3505,6 +3712,17 @@ impl AppMain for App {
             self.lifecycle_observe_closed(closed.window_id);
         }
         let drafting_draw_started = std::time::Instant::now();
+        if let Event::KeyDown(key) = event {
+            if self.mss_picker_enabled() && !key.is_repeat && key.key_code == KeyCode::KeyO
+                && key.modifiers.control && !key.modifiers.alt && !key.modifiers.shift {
+                self.start_mss_file_picker(cx, mss_file_picker::Mode::Open);
+                return;
+            }
+        }
+        if matches!(event, Event::Timer(_)) {
+            self.poll_mss_file_picker(cx);
+        }
+        self.drain_mss_table_grid(cx, event);
         let drafting_allocations = drafting_allocation_probe::snapshot();
         if let Event::WindowCloseRequested(request) = event {
             self.circular_observe_close_request(cx, request);
@@ -3524,22 +3742,39 @@ impl AppMain for App {
             ai_revit_geometry::refresh_gpu_compute_budget(gpu::compute_device_budget(cx));
         }
         if matches!(event, Event::Shutdown) {
+            self.nwd_preview.cancel();
             self.circular_observe_shutdown();
             ai_revit_geometry::shutdown_gpu_compute();
         }
         self.match_event(cx, event);
-        if matches!(event, Event::Draw(_)) { self.circular_before_draw(cx); }
+        if matches!(event, Event::Draw(_)) {
+            self.circular_before_draw(cx);
+            self.sync_gpu_export_bindings(cx);
+        }
+        if matches!(event, Event::Signal) {
+            for workspace in [viewport::GpuExportWorkspace::Bim, viewport::GpuExportWorkspace::Circular] {
+                if let Some(mut viewport) = self.gpu_export_viewport(cx, workspace).borrow_mut::<CadViewport>() {
+                    viewport.drain_discarded_gpu_readbacks(cx);
+                }
+            }
+        }
         self.ui.handle_event(cx, event, &mut Scope::empty());
         self.after_drafting_event(cx, event, drafting_draw_started, drafting_allocations);
         self.foundation_structural_after_event(cx);
         self.structural_configurator_after_event(cx, event);
         self.geo_foundation_after_event(cx, event);
+        self.drawing_sheets_after_event(cx, event);
+        if matches!(event, Event::Actions(_) | Event::Timer(_)) {
+            self.sync_gpu_export_bindings(cx);
+        }
         #[cfg(target_os = "linux")]
         self.gui_after_event(cx, event);
         if matches!(event, Event::Startup) {
             if self.document.is_none() {
                 self.initialize_document(cx);
             }
+            self.ui.widget(cx, ids!(save_document_as)).set_visible(cx, self.mss_picker_enabled());
+            self.open_mss_table_grid(cx);
             let owner_admitted = geotech_circular_api::reviewed_circular_source();
             if let Err(error) = self.circular_native_set_gates(owner_admitted, owner_admitted) {
                 self.set_status(cx, &error);
@@ -3557,17 +3792,26 @@ impl AppMain for App {
                 _ => "GPU observation unavailable in the public SDK; adapter/VRAM not verified".into(),
             };
             self.ui.label(cx, ids!(gpu_status)).set_text(cx, &gpu_label);
-            self.api_receiver = match agent_api::start_server() {
-                Ok(receiver) => Some(receiver),
-                Err(error) => {
-                    eprintln!("AI Revit API unavailable: {error}");
-                    #[cfg(target_os = "linux")]
-                    linux_lifecycle_wire::fail("LIFECYCLE_API_BIND_OR_START_FAILED");
-                    None
-                }
-            };
+            #[cfg(windows)]
+            let api_enabled = !std::env::args_os().any(|arg| arg == "--no-cad-api");
+            #[cfg(not(windows))]
+            let api_enabled = true;
+            if api_enabled {
+                self.api_receiver = match agent_api::start_server() {
+                    Ok(receiver) => Some(receiver),
+                    Err(error) => {
+                        eprintln!("AI Revit API unavailable: {error}");
+                        #[cfg(target_os = "linux")]
+                        linux_lifecycle_wire::fail("LIFECYCLE_API_BIND_OR_START_FAILED");
+                        None
+                    }
+                };
+            } else {
+                eprintln!("AI Revit CAD API disabled by --no-cad-api");
+            }
             // Also completes a one-click GPU export when the API is unavailable.
             self.api_poll_timer = cx.start_interval(0.05);
+            self.nwd_preview_startup(cx);
         }
         // Reuse the existing draw/API invalidation points, not a new polling loop.
     }

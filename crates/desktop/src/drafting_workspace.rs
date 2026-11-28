@@ -16,6 +16,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod upgrade;
+
 const DRAWING_ROWS: [LiveId; 4] = [
     id!(drawing_tree_0),
     id!(drawing_tree_1),
@@ -143,6 +145,7 @@ pub(super) struct DraftingWorkspace {
     hover_bim: Option<ElementId>,
     pub active_layer: Option<DraftLayerId>,
     controller: Controller,
+    upgrade: upgrade::UpgradeState,
     intent: Option<CacheSourceKey>,
     intent_selection: Vec<DraftEntityId>,
     intent_layer: Option<DraftLayerId>,
@@ -204,6 +207,7 @@ impl Default for DraftingWorkspace {
             hover_bim: None,
             active_layer: None,
             controller: Controller::default(),
+            upgrade: upgrade::UpgradeState::default(),
             intent: None,
             intent_selection: Vec::new(),
             intent_layer: None,
@@ -258,6 +262,17 @@ impl Default for DraftingWorkspace {
 impl App {
     pub(super) fn drafting_current_drawing_id(&self) -> Option<DrawingId> {
         self.drafting_ui.active_drawing
+    }
+
+    pub(super) fn prepare_dwg_preview_drawing(&mut self, cx: &mut Cx) -> Result<(), String> {
+        if self.drafting_current_drawing_id().is_none() {
+            self.commit_drafting_command(cx, "dwg-preview-drawing", DraftCommand::CreateDrawing {
+                name: "Предпросмотр DWG".into(),
+                plane: DrawingPlane::default(),
+            })?;
+        }
+        self.drafting_current_drawing_id().ok_or("Не удалось подготовить чертёж для просмотра DWG")?;
+        Ok(())
     }
 
     /// Validate the already prepared and drawn frame; never refresh to make an
@@ -332,7 +347,9 @@ impl App {
             self.refresh_object_tree(cx);
             self.refresh_drafting(cx, true);
             self.drafting_ui.scene_revision = self.document.as_ref().map_or(0, Document::revision);
+            self.cad_solid_refresh_overlay(cx);
         }
+        self.cad_solid_refresh(cx);
     }
 
     pub(super) fn set_workspace(&mut self, cx: &mut Cx, value: &str) -> Result<Value, String> {
@@ -341,8 +358,10 @@ impl App {
             "3d" | "bim" => false,
             _ => return Err("workspace must be 2d or 3d".into()),
         };
+        self.close_nwd_preview(cx);
         // Every generic 2D/3D entry point releases the engineering presentation
         // owner before the common host is reused. This changes no domain data.
+        if self.drawing_sheets_ui.active { self.drawing_sheets_set_active(cx, false); }
         if self.geo_foundation_ui.active { self.geo_foundation_set_active(cx, false); }
         if self.structural_configurator_ui.active { self.structural_configurator_set_active(cx, false); }
         if self.foundation_structural_ui.active { self.foundation_structural_set_active(cx, false); }
@@ -350,6 +369,12 @@ impl App {
         if self.geotech_ui.active { self.geotech_set_active(cx, false); }
         self.record_drafting_action();
         if self.drafting_ui.active_2d != active_2d {
+            if active_2d {
+                self.pending_gpu_png = None;
+                if let Some(mut viewport) = self.viewport_widget(cx).borrow_mut::<CadViewport>() {
+                    viewport.cancel_gpu_export(cx);
+                }
+            }
             self.drafting_ui.controller.cancel();
             self.drafting_ui.intent = None;
             self.drafting_ui.pointer = None;
@@ -364,6 +389,15 @@ impl App {
 
     pub(super) fn refresh_workspace_visibility(&mut self, cx: &mut Cx) {
         let two = self.drafting_ui.active_2d;
+        let ordinary_workspace = !self.geotech_ui.active && !self.circular_ui.panel.active
+            && !self.geo_foundation_ui.active && !self.foundation_structural_ui.active
+            && !self.structural_configurator_ui.active && !self.drawing_sheets_ui.active;
+        if ordinary_workspace {
+            for id in [ids!(history_panel), ids!(viewport_panel), ids!(inspector_panel)] {
+                self.ui.widget(cx, id).set_visible(cx, true);
+            }
+        }
+        self.cad_solid_set_active(cx, !two && ordinary_workspace);
         for (id, visible) in [
             (ids!(model_toolbar), !two),
             (ids!(drafting_toolbar), two),
@@ -420,6 +454,7 @@ impl App {
         {
             return Err(format!("drawing {id} does not exist"));
         }
+        if self.drawing_sheets_ui.active { self.drawing_sheets_set_active(cx, false); }
         if self.geo_foundation_ui.active { self.geo_foundation_set_active(cx, false); }
         if self.structural_configurator_ui.active { self.structural_configurator_set_active(cx, false); }
         if self.foundation_structural_ui.active { self.foundation_structural_set_active(cx, false); }
@@ -781,6 +816,10 @@ impl App {
             self.drafting_ui.native_highlights = Arc::new(highlights);
         }
         let mut preview_geometry = self.drafting_ui.controller.preview();
+        if self.drafting_ui.intent.is_some() && self.drafting_intent_current().is_err() {
+            preview_geometry.clear();
+        }
+        preview_geometry.extend(self.upgrade_preview_geometry());
         if self.drafting_ui.controller.tool == Tool::Move && self.drafting_intent_current().is_ok()
         {
             let delta = self.drafting_ui.controller.pending_move.or_else(|| {
@@ -811,6 +850,7 @@ impl App {
                 self.drafting_ui.status = error;
                 Vec::new()
             });
+        let analysis = self.upgrade_annotations();
         let frame = CanvasFrame {
             snapshot_token: format!(
                 "{}:bim:{}",
@@ -826,7 +866,7 @@ impl App {
             highlights: Arc::clone(&self.drafting_ui.native_highlights),
             preview,
             crosshair: self.drafting_ui.pointer,
-            analysis: Default::default(),
+            analysis,
         };
         self.drafting_ui.frame = Some(display);
         if let Some(mut canvas) = self
@@ -1131,6 +1171,7 @@ impl App {
         self.record_drafting_action();
         let tool = Tool::parse(name)?;
         self.drafting_ui.controller.begin(tool);
+        self.drafting_ui.upgrade.dimension_anchors = Default::default();
         self.drafting_ui.intent = None;
         self.drafting_ui.intent_selection.clear();
         self.drafting_ui.generation = self.drafting_ui.generation.saturating_add(1);
@@ -1142,8 +1183,18 @@ impl App {
 
     pub(super) fn drawing_numeric(&mut self, cx: &mut Cx, input: &str) -> Result<Value, String> {
         self.record_drafting_action();
+        let input = input.trim();
+        let (word, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+        if Tool::parse(word).is_ok() {
+            self.drawing_tool(cx, word)?;
+            if rest.trim().is_empty() { return Ok(json!({"tool":word,"awaiting_input":true})); }
+            return self.drawing_numeric(cx, rest.trim());
+        }
         self.capture_drafting_intent()?;
+        let replace_dimension = self.drafting_ui.controller.tool == Tool::LinearDimension
+            && crate::drafting_controller::parse_numbers(input).is_ok_and(|values| values.len() == 5);
         let effect = self.drafting_ui.controller.numeric(input)?;
+        self.capture_upgrade_dimension_anchors(replace_dimension)?;
         let value = self.apply_drafting_effect(cx, effect)?;
         self.refresh_drafting(cx, true);
         Ok(value)
@@ -1156,6 +1207,7 @@ impl App {
     ) -> Result<Value, String> {
         let drawing = self.drafting_ui.active_drawing.ok_or("no active drawing")?;
         let command = match effect {
+            ControllerEffect::Edit(intent) => return self.apply_upgrade_edit(cx, intent),
             ControllerEffect::None => return Ok(json!({"preview_only":true})),
             ControllerEffect::SelectAt(world) => {
                 return self.pick_drafting_at(cx, self.drafting_ui.camera.world_to_screen(world));
@@ -1426,11 +1478,18 @@ impl App {
             .candidate_owners
             .get(self.drafting_ui.candidate_index)
             .copied();
-        self.drafting_ui.selected_ids.clear();
+        let multi = self.drafting_ui.upgrade.multi_select;
+        if !multi || !matches!(owner, Some(PickOwner::Draft(_))) {
+            self.drafting_ui.selected_ids.clear();
+        }
         self.drafting_ui.selected_bim = None;
         match owner {
             Some(PickOwner::Draft(id)) => {
-                self.drafting_ui.selected_ids.push(id);
+                if multi && self.drafting_ui.selected_ids.contains(&id) {
+                    self.drafting_ui.selected_ids.retain(|selected| *selected != id);
+                } else {
+                    self.drafting_ui.selected_ids.push(id);
+                }
                 self.selected_element = None;
                 self.semantic_selection = None;
             }
@@ -1460,6 +1519,13 @@ impl App {
             &self.drafting_ui.camera,
             &mut self.drafting_ui.pointer,
         );
+        if let Some(world) = world {
+            let point = if self.drafting_ui.controller.tool == Tool::Select {
+                self.drafting_ui.upgrade.snap = None;
+                world
+            } else { self.upgrade_pointer(world)? };
+            self.drafting_ui.controller.hover(point);
+        }
         let owner = if let (Some(point), Some(_)) = (self.drafting_ui.pointer, world) {
             self.drafting_pick_candidates(point)?.first().copied()
         } else {
@@ -1513,6 +1579,7 @@ impl App {
                     self.drafting_ui.controller.clear_pointer();
                     self.drafting_ui.hover_id = None;
                     self.drafting_ui.hover_bim = None;
+                    self.drafting_ui.upgrade.snap = None;
                     Ok(json!({"left":true}))
                 } else if button == PointerButton::Middle || button == PointerButton::Right {
                     match phase {
@@ -1535,8 +1602,12 @@ impl App {
                         if self.drafting_ui.controller.tool != Tool::Select {
                             self.capture_drafting_intent()?;
                         }
-                        let world = self.drafting_ui.camera.screen_to_world(screen);
+                        let raw = self.drafting_ui.camera.screen_to_world(screen);
+                        let world = if self.drafting_ui.controller.tool == Tool::Select {
+                            raw
+                        } else { self.upgrade_pointer(raw)? };
                         let effect = self.drafting_ui.controller.click(world)?;
+                        self.capture_upgrade_dimension_anchors(false)?;
                         self.apply_drafting_effect(cx, effect)
                     } else {
                         Ok(json!({"pointer_only":true}))
@@ -1556,6 +1627,9 @@ impl App {
             CanvasInput::Cancel => {
                 self.drafting_ui.controller.cancel();
                 self.drafting_ui.intent = None;
+                self.drafting_ui.intent_selection.clear();
+                self.drafting_ui.upgrade.snap = None;
+                self.drafting_ui.upgrade.dimension_anchors = Default::default();
                 Ok(json!({"cancelled":true}))
             }
             CanvasInput::Confirm => {
@@ -1801,6 +1875,7 @@ impl App {
     pub(super) fn handle_drafting_actions(&mut self, cx: &mut Cx, actions: &Actions) {
         if self.circular_ui.panel.active { return; }
         if self.geotech_ui.active { return; }
+        self.handle_drafting_upgrade_actions(cx, actions);
         if self
             .ui
             .text_input(cx, ids!(draft_geometry_input))
@@ -1906,6 +1981,13 @@ impl App {
             (ids!(draft_arc), "arc"),
             (ids!(draft_polyline), "polyline"),
             (ids!(draft_move), "move"),
+            (ids!(draft_copy), "copy"),
+            (ids!(draft_rotate), "rotate"),
+            (ids!(draft_mirror), "mirror"),
+            (ids!(draft_trim), "trim"),
+            (ids!(draft_extend), "extend"),
+            (ids!(draft_offset), "offset"),
+            (ids!(draft_dimension), "dimension"),
         ] {
             if self.ui.button(cx, widget).clicked(actions) {
                 result = Some(self.drawing_tool(cx, tool));

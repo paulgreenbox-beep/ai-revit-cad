@@ -5,7 +5,7 @@
 //! serialized only for the requested page or a single inspected entity.
 
 use super::*;
-use ai_revit_core::{DraftEntityId, DrawingId};
+use ai_revit_core::{DraftEntityId, DrawingId, ImportAssetId};
 use drafting_core::{DraftDrawing, DraftEntity, DraftLayer, LayerId};
 use serde_json::{Value, json};
 
@@ -22,6 +22,7 @@ pub(super) fn query(app: &App, method: &str, params: &Value) -> Option<Result<Va
         "drawing.entities" => Some(drawing_entities(app, params)),
         "drawing.entity.inspect" => Some(drawing_entity_inspect(app, params)),
         "drawing.layers" => Some(drawing_layers(app, params)),
+        "drawing.import.assets" => Some(drawing_import_assets(app, params)),
         _ => None,
     }
 }
@@ -363,6 +364,46 @@ fn drawing_layers(app: &App, params: &Value) -> Result<Value, String> {
         "representation_quality": "analytic_2d",
         "current_token": current_token(app, document, drawing),
         "layers": layers,
+        "pagination": paged_meta(page.offset, page.limit, total, page.next_offset(total)),
+    }))
+}
+
+fn drawing_import_assets(app: &App, params: &Value) -> Result<Value, String> {
+    params_object(params)?;
+    let document = document(app)?;
+    let drawing = resolve_drawing(app, document, params)?;
+    if let Some(raw_id) = canonical_id(params, "import_asset_id")? {
+        let id = ImportAssetId::new(raw_id);
+        let asset = drawing
+            .import_sources
+            .get(&id)
+            .ok_or_else(|| format!("import asset {id} does not exist in drawing {}", drawing.id))?;
+        return Ok(json!({
+            "drawing_id": drawing.id,
+            "project_revision": document.revision(),
+            "drawing_revision": drawing.revision,
+            "import_asset": asset,
+        }));
+    }
+
+    const MAX_IMPORT_ASSET_PAGE: usize = 8;
+    let page = page(params, MAX_IMPORT_ASSET_PAGE as u64)?;
+    if page.limit > MAX_IMPORT_ASSET_PAGE {
+        return Err(format!("limit must be in 1..={MAX_IMPORT_ASSET_PAGE} for import provenance"));
+    }
+    let total = drawing.import_sources.len();
+    let assets = drawing
+        .import_sources
+        .values()
+        .skip(page.offset)
+        .take(page.limit)
+        .map(|asset| serde_json::to_value(asset).map_err(|error| error.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({
+        "drawing_id": drawing.id,
+        "project_revision": document.revision(),
+        "drawing_revision": drawing.revision,
+        "import_assets": assets,
         "pagination": paged_meta(page.offset, page.limit, total, page.next_offset(total)),
     }))
 }

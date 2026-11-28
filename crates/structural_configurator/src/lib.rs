@@ -19,4 +19,7 @@ pub use generator::{
     generate_building_with_cache, set_section_eave, validate_generated_binding,
 };
 pub use model::*;
-pub use validation::validate_config;
+pub use validation::{
+    physical_profile_dimensions_fingerprint, validate_config,
+    validate_physical_profile_admission,
+};

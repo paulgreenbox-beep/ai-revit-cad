@@ -1,0 +1,24 @@
+{
+  "source_manifest": "artifacts/nwd-section-tree-002/SOURCE_MANIFEST.json",
+  "historical_base_branch": "gpu-stabilization/009-integration",
+  "historical_base_commit": "43b6cf956f192fd5f248abde98ac2abf9bf1122d",
+  "historical_base_note": "The 002 desktop main file contains nine additive hunks over the then-working integration snapshot. No 002 commit or branch was available.",
+  "integration_base_commit": "6195c9b3188561cc0e7180e9aba627aa0c30a345",
+  "algorithm": "SHA-256",
+  "original_files": {
+    "artifacts/nwd-section-tree-002/NwdModelTree.cs": "7450fdafc235f877f78ee700a9a508a66be32c62eb9b14fdd64ed3fcbf0df0f2",
+    "artifacts/nwd-section-tree-002/NwdRender.cs": "ce0afcefce386b0f443bd747a0d327d4ad49b773bda6c0a0a3a569b3a5b54af8",
+    "artifacts/nwd-section-tree-002/NwdSectionBox.cs": "c168437d59dbf41605dc47ecb0d2f55000d405ce563e2bd183714afcdd3e1e90",
+    "artifacts/nwd-section-tree-002/NwdTrayData.cs": "7e94dd53dd6f5db49fdf78f714242c03cb2c3bc1e23f8f266f5ff0340c5d4848",
+    "artifacts/nwd-section-tree-002/NwdTrayPicker.cs": "6da9fad766c99e4f3f5001102af8d879c927e0ea15624d2925a8bc3727cfec04",
+    "work/nwd-section-tree-002/crates/desktop/src/nwd_preview.rs": "0d1ac8b1da92ff8b63d46c52ed5513c6937245019d37953e72c00dca83cb34ac",
+    "work/nwd-section-tree-002/crates/desktop/src/nwd_navigation.rs": "ff82f65fd6639cd9726077424c371f5543b8497f30719b2e7c520ed1262a65f8",
+    "work/nwd-section-tree-002/crates/desktop/src/nwd_overlay.rs": "01a3a0142d9c7067dc71b6503e90cce8083fb65b1171d5b566c6d8a2a94f5cb0",
+    "work/nwd-section-tree-002/crates/desktop/src/nwd_tree.rs": "b64f1117f2f6cb4a2dd4bd87fa390b299642e6bf9db30470f01cb760cad59b03",
+    "Viewer/crates/viewer_app/src/view_cube.rs": "ceb684300acf18597c4a6bbeaeb8c5b488dbd74ea56e316a26e742b482c5cd09"
+  },
+  "integration_changes": [
+    "NwdRender.cs reports observed SDK availability and enforces the local Navisworks Manage 2022 API binding",
+    "nwd_preview.rs and nwd_navigation.rs delegate to integrations/navisworks/bridge for bounded local transport and availability diagnostics"
+  ]
+}

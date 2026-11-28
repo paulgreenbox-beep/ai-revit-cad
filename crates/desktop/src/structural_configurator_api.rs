@@ -110,7 +110,7 @@ pub(super) fn projection(document: &Document, epoch: u64) -> Result<Option<ScPro
     let analysis = domain
         .snapshots()
         .rev()
-        .find(|(id, _)| domain.snapshot_status(*id) == Some(EngineeringSnapshotStatus::Current))
+        .find(|(id, _)| document.configured_snapshot_status(*id) == Some(EngineeringSnapshotStatus::Current))
         .map(|(_, snapshot)| snapshot.clone());
     let readiness = ai_revit_core::configured_analysis_readiness(
         current,
@@ -212,7 +212,7 @@ pub(super) fn projection(document: &Document, epoch: u64) -> Result<Option<ScPro
         lines.push("No current matching analysis snapshot. Prior snapshots remain archive-only; no current result overlay is authorized.".into());
     }
     for (id, snapshot) in domain.snapshots() {
-        if domain.snapshot_status(id) != Some(EngineeringSnapshotStatus::Current) {
+        if document.configured_snapshot_status(id) != Some(EngineeringSnapshotStatus::Current) {
             lines.push(format!(
                 "Archived snapshot {}: STALE; input {}; graph {}; scope {:?}",
                 id.get(),

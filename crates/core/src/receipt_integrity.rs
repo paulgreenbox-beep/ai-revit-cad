@@ -76,7 +76,7 @@ impl Document {
             }
             legacy_commands = serde_json::from_str::<Vec<Command>>(&stored.payload_json)
                 .map_err(|_| fail("is not a valid command array"))?;
-            if legacy_commands.iter().any(|c| matches!(c, Command::FoundationStructural(_) | Command::StructuralConfigurator(_) | Command::GeoFoundation(_))) { return Err(fail("structural/foundation/GEO request has no typed original command")); }
+            if legacy_commands.iter().any(|c| matches!(c, Command::Cad(_) | Command::Joints { .. } | Command::Sheets(_) | Command::FoundationStructural(_) | Command::StructuralConfigurator(_) | Command::GeoFoundation(_))) { return Err(fail("typed joint/sheets/structural/foundation/GEO request has no typed original command")); }
             &legacy_commands
         };
         if commands.is_empty() || commands.len() != stored.receipt.operation_ids.len() {
@@ -96,6 +96,9 @@ impl Document {
                     &stored.receipt.delta.foundation_structural,
                     &stored.receipt.delta.structural_configurator,
                     &stored.receipt.delta.geo_foundation,
+                    &stored.receipt.delta.sheets,
+                    &stored.receipt.delta.joints,
+                    &stored.receipt.delta.cad_model,
             )
         {
             return Err(fail(
@@ -137,7 +140,12 @@ impl Document {
                 return Err(fail("has zero or repeated operation IDs"));
             }
             let source = originating.get(operation_id).copied();
-            if matches!(command, Command::Engineering(EngineeringCommand::SaveCircularSnapshot { .. }) | Command::FoundationStructural(_) | Command::StructuralConfigurator(_) | Command::GeoFoundation(_))
+            if source.is_some() {
+                if let Command::Joints { preview_binding, .. } = command {
+                    self.validate_retained_joint_preview_source(preview_binding)?;
+                }
+            }
+            if matches!(command, Command::Cad(_) | Command::Joints { .. } | Command::Sheets(_) | Command::Engineering(EngineeringCommand::SaveCircularSnapshot { .. }) | Command::FoundationStructural(_) | Command::StructuralConfigurator(_) | Command::GeoFoundation(_))
                 && source.is_none() {
                 if stored.receipt.revision <= self.revision {
                     return Err(fail("circular archive save has no originating operation/effect journal"));
@@ -186,6 +194,12 @@ fn command_matches_operation(
     };
     let effects_match = |predicate: &dyn Fn(&[Change]) -> bool| changes.is_none_or(predicate);
     match command {
+        Command::Joints { command, preview_binding } => matches!(&operation.kind, OperationKind::JointsChanged { command: recorded, preview_binding: recorded_binding } if recorded == command && recorded_binding == preview_binding)
+            && changes.is_some_and(|changes| joints::joints_effects_match(command, preview_binding, changes, operation)),
+        Command::Cad(command) => matches!(&operation.kind, OperationKind::CadModelChanged { command: recorded } if recorded == command)
+            && changes.is_some_and(|changes| cad_model::cad_model_effects_match(command, changes, operation)),
+        Command::Sheets(command) => matches!(&operation.kind, OperationKind::SheetsChanged { command: recorded } if recorded == command)
+            && changes.is_some_and(|changes| sheets::sheets_effects_match(command, changes, operation)),
         Command::GeoFoundation(command) => matches!(&operation.kind, OperationKind::GeoFoundationChanged { command: recorded } if recorded == command)
             && changes.is_some_and(|changes| geo_foundation::geo_foundation_effects_match(command, changes, operation)),
         Command::StructuralConfigurator(command) => matches!(&operation.kind, OperationKind::StructuralConfiguratorChanged { command: recorded } if recorded == command) && changes.is_some_and(|changes| configured_building::configurator_effects_match(command, changes, operation)),

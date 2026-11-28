@@ -1,5 +1,7 @@
 # Publication record
 
+The October standalone release and its validation are recorded below. The November update and its verification boundary are recorded separately. [November development note](docs/DEVELOPMENT_2026-11-28.md)
+
 ## Origin and repository history
 
 AI Revit CAD was previously published as the apps/ai-revit-cad subtree of [Rust Makepad Toolkit](https://github.com/paulgreenbox-beep/rust-makepad-toolkit). The source publication commit was 2dd70fc0497d5b3065197cffb3943eab9a261103.

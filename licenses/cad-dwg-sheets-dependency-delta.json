@@ -1,0 +1,13 @@
+{
+  "schema": "cad-dwg-sheets-dependency-delta-v1",
+  "base_commit": "75972126b4a52de1b41141bdc9082d89512b7040",
+  "base_lock_sha256": "4194b6ba9af97d9b9ac45655e40f77f496cd467106ee19e9d3b1ed8e3a3af190",
+  "current_lock_sha256": "dae284c96f951fe0bdc975614fee63d792be3a1b84df0dd24581790346cf281b",
+  "registry_package_count": 87,
+  "registry_package_records_identical": true,
+  "added_owned_mit_crates": [
+    "drawing_sheets",
+    "cad_interop"
+  ],
+  "scope": "Supplement to the historical registry inventory; no new registry package input, no ODA binary/SDK/font redistribution or binary-license clearance."
+}

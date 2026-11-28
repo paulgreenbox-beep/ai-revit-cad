@@ -16,6 +16,22 @@ mod drawing_observation;
 mod drawing_ui_api;
 
 impl App {
+    pub(super) fn drawing_acadsharp_ui_read(
+        params: &Value,
+    ) -> Result<cad_interop::acadsharp::CadReadResult, String> {
+        drawing_import_api::read_acadsharp_ui_source(params)
+    }
+
+    pub(super) fn drawing_acadsharp_ui_request(
+        &mut self,
+        cx: &mut Cx,
+        method: &str,
+        params: &Value,
+        read: cad_interop::acadsharp::CadReadResult,
+    ) -> Result<Value, String> {
+        self.drawing_import_request_with_read(cx, method, params, Some(read))
+    }
+
     pub(super) fn dispatch_drawing_request(
         &mut self,
         cx: &mut Cx,
@@ -26,6 +42,9 @@ impl App {
             let mut result = self.drawing_performance();
             result["bim_reference_cache"] = self.bim_underlay_cache.metrics();
             return Ok(result);
+        }
+        if method == "drawing.import.assets" {
+            self.require_api_token(request)?;
         }
         if let Some(result) = drawing_observation::query(self, method, &request.params) {
             return result.map_err(Into::into);
@@ -171,6 +190,7 @@ impl App {
                 element_ids: elements,
                 elevation_m: Some(0.0),
                 coordinate_system: DraftCoordinateSystem::Xy,
+                model_view: None,
             },
         });
         let id = self.next_command_id("bim-xy-reference");

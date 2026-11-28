@@ -23,16 +23,12 @@ ArtCraft brand assets, fonts, drawings, screenshots and research artifacts
 are not part of this vendored package. The ArtCraft name is used only for
 plain-text copyright and upstream attribution.
 
-SHA-256 provenance (raw source-file bytes):
-  upstream crates/dxf/src/lib.rs
-    a0f7cc7868590f950218fd563297148408a7acac0750a17f615e1333845620dd
-  upstream crates/dxf/Cargo.toml (before standalone adaptation)
-    d94677a6a85d2df0f7b2d04a804a339641ad56e079b316aa5e2710383acd4663
-  upstream LICENSE-MIT
-    84d49e47a7e1b163ce15df4d70e0300ba0af0babbef8c4dc16ffdb1034d603df
-  upstream LICENSE-APACHE
-    eb3d7b5485466acbd81f2b496f595ab637d2792e268206b27d99e793bdb67549
-  upstream NOTICE (not copied wholesale; describes additional upstream crates/assets)
-    3bb5e41bed036378b6d3fc37936332eb9e21ad2e2d62b5e066dc633ddb419227
-  standalone Cargo.toml
+SHA-256 provenance (shipped file bytes with LF text endings):
+  src/lib.rs
+    b33734ff91a8e3f70a1c73b9b7b03dffe494d16e0f90e3b52e09498e021e1142
+  LICENSE-MIT
+    54b0fc87ed7b61b59c20340070dd2b8c7f9d0b53795347819c3bd7c67ea2508a
+  LICENSE-APACHE
+    0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594
+  Cargo.toml (standalone adaptation)
     66078cce1f1e237be58c59652c156a09fe88e36cca562ee302242fdc5f53c1f5

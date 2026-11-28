@@ -1,0 +1,2 @@
+# Preserve the recorded synthetic fixture bytes, including their line endings.
+tests/fixtures/*.json -text

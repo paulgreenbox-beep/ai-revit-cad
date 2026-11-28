@@ -4,3 +4,6 @@
 *.json text eol=lf
 *.md text eol=lf
 *.ps1 text eol=lf
+# The reaction-ledger regression binds the archived specimen by its exact bytes.
+crates/engineering_adapters/tests/fixtures/reaction_baseline_snapshot.json -text !eol
+*.ttf -text !eol

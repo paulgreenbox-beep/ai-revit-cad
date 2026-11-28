@@ -336,6 +336,15 @@ pub fn resolve_foundation_input(
     input: &FoundationStructuralInput,
     result: &structural_core::StructuralAnalysisResult,
 ) -> Result<Option<foundation_core::RigidMatInput>, CoreError> {
+    // Gate 2.1: independently reviewed immutable adapter; legacy retained below.
+    crate::engineering_adapter_bridge::resolve_foundation_input_via_contracts(input, result)
+}
+
+/// Retained Phase 1 transformation for source-bound old/new parity.
+pub(crate) fn legacy_resolve_foundation_input(
+    input: &FoundationStructuralInput,
+    result: &structural_core::StructuralAnalysisResult,
+) -> Result<Option<foundation_core::RigidMatInput>, CoreError> {
     let Some(mut foundation) = input.foundation.clone() else {
         return Ok(None);
     };
@@ -366,7 +375,7 @@ pub fn resolve_foundation_input(
     Ok(Some(foundation))
 }
 
-fn validate_structural_result_binding(
+pub(super) fn validate_structural_result_binding(
     input: &FoundationStructuralInput,
     result: &structural_core::StructuralAnalysisResult,
 ) -> Result<(), CoreError> {

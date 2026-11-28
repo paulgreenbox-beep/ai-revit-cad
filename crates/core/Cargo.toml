@@ -14,6 +14,10 @@ name = "gate8_circular_archive_fixtures"
 required-features = ["test-fixtures"]
 
 [dependencies]
+solid_core.workspace = true
+engineering_adapters.workspace = true
+engineering_contracts.workspace = true
+km_joint_core.workspace = true
 geo_core = { path = "../geo_core" }
 structural_configurator = { path = "../structural_configurator" }
 structural_core = { path = "../structural_core" }
@@ -21,6 +25,7 @@ foundation_core = { path = "../foundation_core" }
 geotech_report.workspace = true
 geotech_core.workspace = true
 drafting_core.workspace = true
+drawing_sheets.workspace = true
 sha2 = "0.10"
 serde.workspace = true
 serde_ignored = "=0.1.14"
