@@ -31,7 +31,7 @@ script_mod! {
         ..mod.draw.DrawQuad
         scene_texture: texture_2d(float)
         pixel: fn() {
-            let color = self.scene_texture.sample_as_bgra(self.pos)
+            let color = self.scene_texture.sample(self.pos)
             return Pal.premul(color)
         }
     }
@@ -85,7 +85,7 @@ script_mod! {
             if self.has_texture <= 0.5 {
                 return vec4(1.0, 1.0, 1.0, 1.0)
             }
-            let sample = self.base_color_texture.sample_as_bgra(vec2(
+            let sample = self.base_color_texture.sample(vec2(
                 fract(self.v_uv.x), fract(self.v_uv.y)
             ))
             return vec4(
@@ -296,10 +296,34 @@ pub struct CaptureRenderOptions {
     pub include_overlays: bool,
 }
 
-// Draw records commands; a subsequent Paint/NextFrame confirms the preceding
-// submission. Never read a texture while a newer stamp is still unsubmitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuExportWorkspace {
+    Bim,
+    Circular,
+}
+
+impl GpuExportWorkspace {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Bim => "bim_3d",
+            Self::Circular => "circular_3d",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GpuExportBinding {
+    pub(crate) workspace: GpuExportWorkspace,
+    pub(crate) document_uuid: [u8; 16],
+    pub(crate) document_generation: u64,
+    pub(crate) document_revision: u64,
+}
+
+// Draw only records commands. The scene texture's readback ticket supplies
+// the actual producing serial after the GPU accepts those commands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct GpuFrameState {
+    binding: GpuExportBinding,
     scene_epoch: u64,
     scene_signature: u64,
     camera: CoreCamera,
@@ -317,12 +341,32 @@ struct GpuFrameIdentity {
     state: GpuFrameState,
     frame_id: u64,
     render_time: f64,
+    submission_before_draw: u64,
     shaders_ready_at_draw: bool,
+}
+
+impl GpuFrameIdentity {
+    fn is_ready_to_read(self, current: GpuFrameState) -> bool {
+        self.state == current && self.shaders_ready_at_draw
+    }
+
+    fn owns_producer(self, current: GpuFrameState, submitted_at_request: u64, producer_serial: u64) -> bool {
+        self.is_ready_to_read(current)
+            && producer_serial > self.submission_before_draw
+            && producer_serial <= submitted_at_request
+    }
+}
+
+struct GpuFrameWait {
+    path: PathBuf,
+    started: Instant,
+    redraw_requested_for: Option<GpuFrameState>,
 }
 
 struct PendingGpuExport {
     path: PathBuf,
     frame: GpuFrameIdentity,
+    submitted_at_request: u64,
     readback: GpuReadback,
     started: Instant,
 }
@@ -414,17 +458,21 @@ pub struct CadViewport {
     #[rust]
     gpu_frame_serial: u64,
     #[rust]
+    gpu_export_binding: Option<GpuExportBinding>,
+    #[rust]
     gpu_frame_recorded: Option<GpuFrameIdentity>,
     #[rust]
-    gpu_frame_ready: Option<GpuFrameIdentity>,
-    #[rust]
-    gpu_frame_next: NextFrame,
+    gpu_frame_wait: Option<GpuFrameWait>,
     #[rust]
     gpu_readback: Option<PendingGpuExport>,
+    #[rust]
+    discarded_gpu_readbacks: Vec<GpuReadback>,
     #[rust]
     gpu_export_timeout: Timer,
     #[rust]
     gpu_export_timed_out: Option<PathBuf>,
+    #[rust]
+    gpu_export_cancelled: Option<PathBuf>,
     #[rust]
     pivot_geometry: Option<Geometry>,
     #[rust]
@@ -457,8 +505,7 @@ impl CadViewport {
     pub fn set_geotech_presentation(&mut self, cx: &mut Cx, enabled: bool) {
         if self.geotech_presentation != enabled {
             self.geotech_presentation = enabled;
-            self.cancel_gpu_export(cx);
-            self.invalidate_gpu_frame();
+            self.reset_gpu_export_frame(cx);
             self.redraw(cx);
         }
     }
@@ -468,8 +515,7 @@ impl CadViewport {
     pub fn fit_scene_when_measured(&mut self, cx: &mut Cx, margin: f64) {
         if margin.is_finite() && margin >= 1.0 {
             self.pending_fit_margin = Some(margin);
-            self.cancel_gpu_export(cx);
-            self.invalidate_gpu_frame();
+            self.reset_gpu_export_frame(cx);
             self.redraw(cx);
         }
     }
@@ -547,19 +593,13 @@ impl CadViewport {
     }
 
     pub fn set_viewer(&mut self, cx: &mut Cx, mut viewer: Viewer) {
-        self.cancel_gpu_export(cx);
         self.mesh_epoch = self.mesh_epoch.wrapping_add(1);
-        self.invalidate_gpu_frame();
+        self.reset_gpu_export_frame(cx);
         if self.rect.size.x > 1.0 && self.rect.size.y > 1.0 {
             let _ = viewer.set_viewport(CoreViewport::new(self.rect.size.x, self.rect.size.y));
         }
         self.viewer = viewer;
-        // Dropping a Geometry only frees its Makepad pool ID. The pooled slot
-        // keeps its CPU vertex and index buffers until another geometry reuses
-        // it, so discard those buffers before closing a large scene.
-        for entry in self.geometries.values() {
-            entry.geometry.update(cx, Vec::new(), Vec::new());
-        }
+        // The Makepad HAL retires dropped allocations after their last GPU submission.
         self.geometries.clear();
         // Texture handles also use a Makepad pool. Release decoded pixels from
         // its slots before dropping this scene's cache entries.
@@ -578,6 +618,13 @@ impl CadViewport {
         self.marker_next_frame = NextFrame::default();
         self.redraw(cx);
         cx.widget_action(self.uid, CadViewportAction::StateChanged);
+    }
+
+    pub fn retire_removed_geometry(&mut self, _cx: &mut Cx) {
+        let scene = self.viewer.scene();
+        self.geometries.retain(|id, _| {
+            scene.get(*id).is_some_and(|object| !object.mesh.triangles().is_empty())
+        });
     }
 
     pub fn set_fh87_review_srgb_output(&mut self, enabled: bool) {
@@ -636,8 +683,7 @@ impl CadViewport {
         cx: &mut Cx,
         options: Option<CaptureRenderOptions>,
     ) -> Option<CaptureRenderOptions> {
-        self.cancel_gpu_export(cx);
-        self.invalidate_gpu_frame();
+        self.reset_gpu_export_frame(cx);
         let previous = std::mem::replace(&mut self.capture_render_options, options);
         self.redraw(cx);
         previous
@@ -645,18 +691,31 @@ impl CadViewport {
 
     fn invalidate_gpu_frame(&mut self) {
         self.gpu_frame_recorded = None;
-        self.gpu_frame_ready = None;
-        self.gpu_frame_next = NextFrame::default();
-        // Release native staging immediately on scene replacement/mutation.
-        // Its one-shot watchdog may remain until it fires or is stopped below.
-        self.gpu_readback = None;
+        if let Some(path) = self.take_gpu_export_path() {
+            self.gpu_export_cancelled = Some(path);
+        }
     }
 
-    fn gpu_frame_state(&self, cx: &Cx) -> GpuFrameState {
+    fn reset_gpu_export_frame(&mut self, cx: &mut Cx) {
+        self.invalidate_gpu_frame();
+        self.drain_discarded_gpu_readbacks(cx);
+        cx.stop_timer(self.gpu_export_timeout);
+        self.gpu_export_timeout = Timer::default();
+    }
+
+    pub(crate) fn set_gpu_export_binding(&mut self, cx: &mut Cx, binding: Option<GpuExportBinding>) {
+        if self.gpu_export_binding != binding {
+            self.reset_gpu_export_frame(cx);
+            self.gpu_export_binding = binding;
+        }
+    }
+
+    fn gpu_frame_state(&self, cx: &Cx, binding: GpuExportBinding) -> GpuFrameState {
         let options = self.capture_render_options;
         let include_selection = options.map_or(true, |options| options.include_selection);
         let include_overlays = options.map_or(true, |options| options.include_overlays);
         GpuFrameState {
+            binding,
             scene_epoch: self.mesh_epoch,
             scene_signature: render_scene_signature(
                 &self.viewer, include_selection, include_overlays, self.pivot_marker,
@@ -673,60 +732,85 @@ impl CadViewport {
         }
     }
 
-    /// UI/render thread only. Retrying a pending export reuses its sole staging
-    /// resource. Keep capture options unchanged across retries; never spin on
+    /// UI/render thread only. Retrying a pending export polls its existing
+    /// ticket. Keep capture options unchanged across retries; never spin on
     /// this method while blocking Makepad event delivery.
     pub fn try_export_gpu_png(
         &mut self,
         cx: &mut Cx,
         path: &Path,
     ) -> Result<serde_json::Value, String> {
-        if !cfg!(target_os = "windows") {
-            return Err("GPU_EXPORT_UNSUPPORTED: D3D11 export requires Windows; select CPU fallback explicitly".to_owned());
-        }
+        self.drain_discarded_gpu_readbacks(cx);
         if !self.rect.size.x.is_finite() || !self.rect.size.y.is_finite()
             || self.rect.size.x <= 1.0 || self.rect.size.y <= 1.0
         {
-            self.cancel_gpu_export(cx);
-            self.invalidate_gpu_frame();
+            self.reset_gpu_export_frame(cx);
             return Err("GPU_VIEWPORT_UNAVAILABLE: viewport is collapsed or has no valid dimensions".to_owned());
         }
         if self.gpu_export_timed_out.as_deref() == Some(path) {
             self.gpu_export_timed_out = None;
-            return Err("GPU_READBACK_TIMEOUT: export cancelled after 5 seconds".to_owned());
+            return Err("GPU_EXPORT_TIMEOUT: export cancelled while waiting for submission or readback".to_owned());
         }
-        if self.gpu_readback.as_ref().is_some_and(|pending| pending.path != path) {
+        if self.gpu_export_cancelled.as_deref() == Some(path) {
+            self.gpu_export_cancelled = None;
+            return Err("GPU_EXPORT_CANCELLED: the requested document, viewport, or scene changed".to_owned());
+        }
+        if self.gpu_readback.as_ref().is_some_and(|pending| pending.path != path)
+            || self.gpu_frame_wait.as_ref().is_some_and(|waiting| waiting.path != path)
+        {
             return Err("GPU_EXPORT_BUSY: another output path owns the active readback".to_owned());
         }
-        let current = self.gpu_frame_state(cx);
+        let Some(binding) = self.gpu_export_binding else {
+            self.cancel_gpu_export(cx);
+            return Err("GPU_VIEWPORT_UNAVAILABLE: no active export binding for this 3D view".to_owned());
+        };
+        let current = self.gpu_frame_state(cx, binding);
         if self.gpu_readback.as_ref().is_some_and(|pending| pending.frame.state != current) {
             self.cancel_gpu_export(cx);
-            self.gpu_frame_ready = None;
-            self.redraw(cx);
-            return Err("GPU_FRAME_NOT_READY: scene or camera changed; retry after redraw".to_owned());
+            return Err("GPU_EXPORT_CANCELLED: scene or camera changed during readback".to_owned());
         }
         if self.gpu_readback.is_none() {
-            let frame = self.gpu_frame_ready.filter(|frame| frame.state == current);
-            if !self.initialized || self.gpu_frame_recorded.is_some()
-                || cx.passes[self.pass.draw_pass_id()].paint_dirty || frame.is_none()
-            {
-                self.redraw(cx);
-                return Err("GPU_FRAME_NOT_READY: retry after the requested viewport frame is submitted".to_owned());
+            if self.gpu_frame_wait.as_ref().is_some_and(|waiting| waiting.started.elapsed() >= GPU_EXPORT_TIMEOUT) {
+                self.cancel_gpu_export(cx);
+                return Err("GPU_FRAME_TIMEOUT: no matching scene recording before the frame deadline".to_owned());
             }
-            self.cancel_gpu_export(cx);
-            let readback = GpuReadback::begin(cx, &self.color_texture)?;
-            self.gpu_readback = Some(PendingGpuExport {
-                path: path.to_owned(), frame: frame.unwrap(), readback, started: Instant::now(),
+            let submitted_at_request = cx.frame_submission_serial();
+            let frame = self.gpu_frame_recorded.filter(|frame| {
+                frame.is_ready_to_read(current)
+                    && !cx.passes[self.pass.draw_pass_id()].paint_dirty
+                    && submitted_at_request > frame.submission_before_draw
             });
-            // Also release staging if an API client abandons polling.
+            let Some(frame) = frame else {
+                if self.gpu_frame_wait.is_none() {
+                    self.gpu_frame_wait = Some(GpuFrameWait {
+                        path: path.to_owned(), started: Instant::now(), redraw_requested_for: None,
+                    });
+                    self.gpu_export_timeout = cx.start_timeout(GPU_EXPORT_TIMEOUT.as_secs_f64());
+                }
+                let waiting = self.gpu_frame_wait.as_mut().unwrap();
+                if waiting.redraw_requested_for != Some(current) {
+                    waiting.redraw_requested_for = Some(current);
+                    self.redraw(cx);
+                }
+                return Err("GPU_FRAME_NOT_READY: retry after the requested viewport frame is recorded".to_owned());
+            };
+            let rect = cx.get_pass_rect(self.pass.draw_pass_id(), current.dpi_factor)
+                .ok_or("GPU_VIEWPORT_UNAVAILABLE: scene pass has no render bounds")?;
+            let size = ((rect.size.x * current.dpi_factor) as u32, (rect.size.y * current.dpi_factor) as u32);
+            let readback = GpuReadback::begin(cx, &self.color_texture, size)?;
+            self.cancel_gpu_export(cx);
+            self.gpu_readback = Some(PendingGpuExport {
+                path: path.to_owned(), frame, submitted_at_request, readback, started: Instant::now(),
+            });
+            // Also cancel the ticket if an API client abandons polling.
             self.gpu_export_timeout = cx.start_timeout(GPU_EXPORT_TIMEOUT.as_secs_f64());
         }
-        let pending = self.gpu_readback.as_mut().unwrap();
+        let pending = self.gpu_readback.as_ref().unwrap();
         if pending.started.elapsed() >= GPU_EXPORT_TIMEOUT {
             self.cancel_gpu_export(cx);
             return Err("GPU_READBACK_TIMEOUT: export cancelled after 5 seconds".to_owned());
         }
-        let pixels = match pending.readback.try_read() {
+        let pixels = match pending.readback.try_read(cx) {
             Ok(Some(pixels)) => pixels,
             Ok(None) => return Err("GPU_READBACK_PENDING: retry on a later UI timer tick".to_owned()),
             Err(error) => {
@@ -738,18 +822,29 @@ impl CadViewport {
         cx.stop_timer(self.gpu_export_timeout);
         self.gpu_export_timeout = Timer::default();
         let frame = pending.frame;
-        let width = pending.readback.width;
-        let height = pending.readback.height;
-        let rgba_bytes = pending.readback.rgba_bytes;
-        let row_pitch = pending.readback.row_pitch;
-        // Unmapped by try_read; release native staging before PNG encoding.
-        drop(pending);
-        crate::capture::write_rgba_png(path, width, height, &pixels)?;
+        // The pass was clean when the ticket was issued, so the SDK copied an
+        // already submitted producer. A later redraw may replace the live
+        // recording, but it cannot replace the producer held by this ticket.
+        if !frame.owns_producer(current, pending.submitted_at_request, pixels.producer_serial) {
+            return Err(format!("GPU_EXPORT_CANCELLED: producer {} is outside the requested submission range ({}, {}]",
+                pixels.producer_serial, frame.submission_before_draw, pending.submitted_at_request));
+        }
+        crate::capture::write_rgba_png(path, pixels.width, pixels.height, &pixels.rgba)?;
         Ok(serde_json::json!({
             "exported": true, "path": path.display().to_string(),
-            "backend": "d3d11_gpu_readback", "gpu_rendered": true, "cpu_fallback": false,
-            "width": width, "height": height, "rgba_bytes": rgba_bytes, "row_pitch": row_pitch,
+            "backend": "makepad_texture_readback", "render_backend": cx.gpu_backend().name(),
+            "gpu_rendered": true, "cpu_fallback": false,
+            "width": pixels.width, "height": pixels.height,
+            "rgba_bytes": pixels.rgba.len(), "rgba_row_stride": pixels.width as usize * 4,
             "frame_id": frame.frame_id, "render_time": frame.render_time,
+            "submission_before_draw": frame.submission_before_draw,
+            "submitted_at_request": pending.submitted_at_request,
+            "producer_serial": pixels.producer_serial,
+            "allocation_generation": pixels.allocation_generation,
+            "viewport_uid": self.uid.0,
+            "workspace": frame.state.binding.workspace.label(),
+            "document_generation": frame.state.binding.document_generation,
+            "document_revision": frame.state.binding.document_revision,
             "scene_epoch": frame.state.scene_epoch,
             "scene_signature": format!("{:016x}", frame.state.scene_signature),
             "camera": frame.state.camera.state(),
@@ -768,10 +863,24 @@ impl CadViewport {
     }
 
     pub fn cancel_gpu_export(&mut self, cx: &mut Cx) {
-        self.gpu_readback = None;
+        let _ = self.take_gpu_export_path();
+        self.drain_discarded_gpu_readbacks(cx);
         cx.stop_timer(self.gpu_export_timeout);
         self.gpu_export_timeout = Timer::default();
         self.gpu_export_timed_out = None;
+    }
+
+    fn take_gpu_export_path(&mut self) -> Option<PathBuf> {
+        let readback = self.gpu_readback.take().map(|pending| {
+            self.discarded_gpu_readbacks.push(pending.readback);
+            pending.path
+        });
+        let waiting = self.gpu_frame_wait.take().map(|waiting| waiting.path);
+        readback.or(waiting)
+    }
+
+    pub(crate) fn drain_discarded_gpu_readbacks(&mut self, cx: &mut Cx) {
+        self.discarded_gpu_readbacks.retain_mut(|readback| !readback.discard_if_ready(cx));
     }
 
     fn emit(&self, cx: &mut Cx, event: ViewerEvent) {
@@ -1175,6 +1284,8 @@ impl CadViewport {
         cx.begin_scene_3d(scene);
         let previous_world = cx.set_scene_world_transform_3d(Mat4f::identity());
 
+        self.retire_removed_geometry(cx.cx);
+
         let viewer = &self.viewer;
         let include_selection = options.map_or(true, |options| options.include_selection);
         let include_overlays = options.map_or(true, |options| options.include_overlays);
@@ -1190,7 +1301,6 @@ impl CadViewport {
         draw_mesh.clip_enabled = if section_box.enabled { 1.0 } else { 0.0 };
         draw_mesh.clip_min = core_vec3(section_box.bounds.min());
         draw_mesh.clip_max = core_vec3(section_box.bounds.max());
-        geometries.retain(|id, _| viewer.scene().get(*id).is_some());
         // Draw translucent debug volumes after opaque geometry, back to front.
         // They still test depth, but must not hide subsequently drawn geometry.
         let mut objects: Vec<_> = viewer.scene().objects().filter(|object| {
@@ -1378,23 +1488,11 @@ impl WidgetNode for CadViewport {
 
 impl Widget for CadViewport {
     fn handle_event(&mut self, cx: &mut Cx, event: &Event, _scope: &mut Scope) {
-        if self.gpu_frame_next.is_event(event).is_some() {
-            self.gpu_frame_next = NextFrame::default();
-            // Windows delivers NextFrame at the next Paint, before that Paint's
-            // Draw. The preceding Draw has therefore reached handle_repaint.
-            let recorded = self.gpu_frame_recorded.take();
-            self.gpu_frame_ready = if cx.passes[self.pass.draw_pass_id()].paint_dirty
-                || recorded.is_some_and(|frame| !frame.shaders_ready_at_draw)
-            {
-                None
-            } else {
-                recorded
-            };
-        }
         if self.gpu_export_timeout.is_event(event).is_some() {
             self.gpu_export_timeout = Timer::default();
-            self.gpu_export_timed_out = self.gpu_readback.take().map(|pending| pending.path);
+            self.gpu_export_timed_out = self.take_gpu_export_path();
         }
+        self.drain_discarded_gpu_readbacks(cx);
         if self.context_target.is_some() {
             let inside_menu = match event {
                 Event::MouseDown(fe) => self.context_menu.menu_contains_pos(cx, fe.abs),
@@ -1628,8 +1726,7 @@ impl Widget for CadViewport {
         if !rect.size.x.is_finite() || !rect.size.y.is_finite()
             || rect.size.x <= 1.0 || rect.size.y <= 1.0
         {
-            self.cancel_gpu_export(cx.cx);
-            self.invalidate_gpu_frame();
+            self.reset_gpu_export_frame(cx.cx);
             return DrawStep::done();
         }
         self.ensure_initialized(cx.cx);
@@ -1659,15 +1756,16 @@ impl Widget for CadViewport {
             set_pass_camera(cx.cx, &self.pass, &scene);
             let cx3d = &mut Cx3d::new(cx.cx);
             let shaders_ready_at_draw = self.draw_scene(cx3d, scene, camera, options);
-            self.gpu_frame_serial = self.gpu_frame_serial.wrapping_add(1);
-            self.gpu_frame_ready = None;
-            self.gpu_frame_recorded = Some(GpuFrameIdentity {
-                state: self.gpu_frame_state(cx.cx),
-                frame_id: self.gpu_frame_serial,
-                render_time: cx.time(),
-                shaders_ready_at_draw,
+            self.gpu_frame_recorded = self.gpu_export_binding.map(|binding| {
+                self.gpu_frame_serial = self.gpu_frame_serial.wrapping_add(1);
+                GpuFrameIdentity {
+                    state: self.gpu_frame_state(cx.cx, binding),
+                    frame_id: self.gpu_frame_serial,
+                    render_time: cx.time(),
+                    submission_before_draw: cx.cx.frame_submission_serial(),
+                    shaders_ready_at_draw,
+                }
             });
-            self.gpu_frame_next = cx.new_next_frame();
         } else {
             self.invalidate_gpu_frame();
         }
@@ -1747,8 +1845,7 @@ fn context_command_for_item(item: PopupMenuItemId) -> Option<ContextCommand> {
 // cannot incorrectly bless a previously submitted background-only frame.
 fn draw_shader_ready(cx: &Cx, vars: &DrawVars) -> bool {
     vars.draw_shader_id
-        .and_then(|id| cx.draw_shaders.shaders.get(id.index))
-        .is_some_and(|shader| shader.os_shader_id.is_some())
+        .is_some_and(|id| cx.draw_shader_ready(id, false))
 }
 
 // Geometry identity is the mutation epoch; this hashes only render metadata,
@@ -2306,5 +2403,82 @@ fn ensure_pivot_geometry(cx: &mut Cx, slot: &mut Option<Geometry>) -> GeometryId
         geometry
     });
     geometry.geometry_id()
+}
+
+#[cfg(test)]
+mod gpu_frame_tests {
+    use super::*;
+
+    fn frame_state() -> GpuFrameState {
+        GpuFrameState {
+            binding: GpuExportBinding {
+                workspace: GpuExportWorkspace::Bim,
+                document_uuid: [1; 16],
+                document_generation: 4,
+                document_revision: 9,
+            },
+            scene_epoch: 3,
+            scene_signature: 7,
+            camera: CoreCamera::default(),
+            logical_viewport: CoreViewport::new(640.0, 480.0),
+            dpi_factor: 1.0,
+            clear_color: [0; 4],
+            review_srgb_output: false,
+            geotech_presentation: false,
+            include_selection: true,
+            include_overlays: true,
+        }
+    }
+
+    #[test]
+    fn gpu_export_requires_actual_submission_and_ready_shaders() {
+        let state = frame_state();
+        let recorded = GpuFrameIdentity {
+            state,
+            frame_id: 8,
+            render_time: 2.0,
+            submission_before_draw: 10,
+            shaders_ready_at_draw: true,
+        };
+        assert!(!recorded.owns_producer(state, 11, 9));
+        assert!(!recorded.owns_producer(state, 11, 10));
+        assert!(!recorded.owns_producer(state, 10, 11));
+        assert!(recorded.owns_producer(state, 12, 11));
+        assert!(!GpuFrameIdentity { shaders_ready_at_draw: false, ..recorded }.owns_producer(state, 12, 11));
+    }
+
+    #[test]
+    fn gpu_export_rejects_submitted_frame_after_document_workspace_camera_or_dpi_change() {
+        let state = frame_state();
+        let recorded = GpuFrameIdentity {
+            state,
+            frame_id: 8,
+            render_time: 2.0,
+            submission_before_draw: 10,
+            shaders_ready_at_draw: true,
+        };
+
+        let mut changed = state;
+        changed.binding.document_uuid = [2; 16];
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.binding.document_generation += 1;
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.binding.document_revision += 1;
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.binding.workspace = GpuExportWorkspace::Circular;
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.camera.position.x += 1.0;
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.logical_viewport = CoreViewport::new(704.0, 480.0);
+        assert!(!recorded.owns_producer(changed, 12, 11));
+        changed = state;
+        changed.dpi_factor = 1.25;
+        assert!(!recorded.owns_producer(changed, 12, 11));
+    }
 }
 

@@ -19,12 +19,26 @@ use uuid::Uuid;
 
 mod bim;
 mod drafting;
+pub mod cad_model;
+pub use cad_model::*;
+pub mod cad_solids;
+pub use cad_solids::*;
+pub mod sheets;
+pub use sheets::*;
+pub mod joints;
+pub use joints::*;
+pub mod model_views;
+pub use model_views::*;
+mod model_view_history;
 pub mod configured_building;
 pub use configured_building::*;
 pub mod configured_analysis;
 pub use configured_analysis::*;
 pub mod foundation_structural;
 pub use foundation_structural::*;
+mod engineering_adapter_bridge;
+mod engineering_reaction_bridge;
+mod engineering_geo_load_bridge;
 pub mod geo_foundation;
 pub use geo_foundation::*;
 mod geo_foundation_loads;
@@ -69,11 +83,29 @@ use scalability::{AllocationCounters, RevisionDelta};
 
 #[cfg(test)]
 mod bim_tests;
+#[cfg(test)]
+mod cad_model_tests;
+#[cfg(test)]
+mod sheets_tests;
+#[cfg(test)]
+mod physical_admission_history_tests;
 
 #[cfg(test)]
 mod configured_building_tests;
 #[cfg(test)]
+mod configured_implicit_readiness_tests;
+#[cfg(test)]
 mod foundation_structural_tests;
+#[cfg(test)]
+mod engineering_adapter_tests;
+#[cfg(test)]
+mod engineering_configured_input_tests;
+#[cfg(test)]
+mod engineering_reaction_tests;
+#[cfg(test)]
+mod engineering_geo_load_tests;
+#[cfg(test)]
+mod engineering_source_currentness_tests;
 #[cfg(test)]
 mod geo_foundation_tests;
 #[cfg(test)]
@@ -424,6 +456,9 @@ impl ClassDef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
+    Cad(CadCommand),
+    Joints { command: JointCommand, preview_binding: JointPreviewBinding },
+    Sheets(SheetCommand),
     GeoFoundation(GeoFoundationCommand),
     StructuralConfigurator(StructuralConfiguratorCommand),
     FoundationStructural(FoundationStructuralCommand),
@@ -563,6 +598,9 @@ impl Transaction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OperationKind {
+    CadModelChanged { command: CadCommand },
+    JointsChanged { command: JointCommand, preview_binding: JointPreviewBinding },
+    SheetsChanged { command: SheetCommand },
     GeoFoundationChanged { command: GeoFoundationCommand },
     StructuralConfiguratorChanged { command: StructuralConfiguratorCommand },
     FoundationStructuralChanged { command: FoundationStructuralCommand },
@@ -744,6 +782,9 @@ struct HistoryStackAnchor {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Change {
+    CadModel { before: CadModelDomain, after: CadModelDomain },
+    Joints { before: JointsDomain, after: JointsDomain },
+    Sheets { before: SheetsDomain, after: SheetsDomain },
     GeoFoundation { before: GeoFoundationDomain, after: GeoFoundationDomain },
     StructuralConfigurator { before: StructuralConfiguratorDomain, after: StructuralConfiguratorDomain },
     FoundationStructural { before: FoundationStructuralDomain, after: FoundationStructuralDomain },
@@ -807,6 +848,12 @@ enum Change {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
+    #[serde(default, skip_serializing_if = "CadModelDomain::is_empty")]
+    cad_model: CadModelDomain,
+    #[serde(default, skip_serializing_if = "JointsDomain::is_empty")]
+    joints: JointsDomain,
+    #[serde(default, skip_serializing_if = "SheetsDomain::is_empty")]
+    sheets: SheetsDomain,
     #[serde(default, skip_serializing_if = "GeoFoundationDomain::is_empty")]
     geo_foundation: GeoFoundationDomain,
     #[serde(default, skip_serializing_if = "StructuralConfiguratorDomain::is_empty")]
@@ -882,6 +929,9 @@ impl Document {
             classes.insert(class.id.clone(), class);
         }
         let mut document = Self {
+            cad_model: CadModelDomain::default(),
+            joints: JointsDomain::default(),
+            sheets: SheetsDomain::default(),
             geo_foundation: GeoFoundationDomain::default(),
             structural_configurator: StructuralConfiguratorDomain::default(),
             configurator_generator_runtime:
@@ -1028,6 +1078,9 @@ impl Document {
                     &stored.receipt.delta.foundation_structural,
                     &stored.receipt.delta.structural_configurator,
                     &stored.receipt.delta.geo_foundation,
+                    &stored.receipt.delta.sheets,
+                    &stored.receipt.delta.joints,
+                    &stored.receipt.delta.cad_model,
                 );
             }
         }
@@ -1088,6 +1141,12 @@ impl Document {
         CoreError,
     > {
         match command {
+            Command::Joints { command, preview_binding } => {
+                self.validate_joint_preview_binding(&command, &preview_binding, operation_id)?;
+                self.apply_joints_command(command, preview_binding, operation_id)
+            },
+            Command::Cad(command) => self.apply_cad_command(command, operation_id),
+            Command::Sheets(command) => self.apply_sheets_command(command, operation_id),
             Command::GeoFoundation(command) => self.apply_geo_foundation_command(command, operation_id),
             Command::StructuralConfigurator(command) => self.apply_configurator_command(command, operation_id),
             Command::FoundationStructural(command) => self.apply_foundation_structural_command(command, operation_id),
@@ -1271,6 +1330,9 @@ impl Document {
     fn apply_change(&mut self, change: &Change, forward: bool) {
         self.index_nonrelationship_change(change, forward);
         match change {
+            Change::Joints { before, after } => self.joints = (if forward { after } else { before }).clone(),
+            Change::CadModel { before, after } => self.cad_model = (if forward { after } else { before }).clone(),
+            Change::Sheets { before, after } => self.sheets = (if forward { after } else { before }).clone(),
             Change::GeoFoundation { before, after } => self.geo_foundation = (if forward { after } else { before }).clone(),
             Change::StructuralConfigurator { before, after } => self.structural_configurator = (if forward { after } else { before }).clone(),
             Change::FoundationStructural { before, after } => self.foundation_structural = (if forward { after } else { before }).clone(),
@@ -1571,7 +1633,7 @@ impl Document {
         if self.format_id != NATIVE_FORMAT_ID {
             return Err(CoreError::WrongFormat(self.format_id.clone()));
         }
-        if ![NATIVE_FORMAT_VERSION, PLANAR_NATIVE_FORMAT_VERSION, CIRCULAR_NATIVE_FORMAT_VERSION, FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION, STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION, GEO_FOUNDATION_NATIVE_FORMAT_VERSION]
+        if ![NATIVE_FORMAT_VERSION, PLANAR_NATIVE_FORMAT_VERSION, CIRCULAR_NATIVE_FORMAT_VERSION, FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION, STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION, GEO_FOUNDATION_NATIVE_FORMAT_VERSION, SHEETS_NATIVE_FORMAT_VERSION, JOINTS_NATIVE_FORMAT_VERSION, CAD_MODEL_NATIVE_FORMAT_VERSION]
             .contains(&self.format_version)
         {
             return Err(CoreError::UnsupportedFormatVersion(self.format_version));
@@ -1594,8 +1656,14 @@ impl Document {
         self.validate_foundation_structural()?;
         self.validate_configurator()?;
         self.validate_geo_foundation()?;
+        self.validate_cad_model()?;
+        if self.has_cad_model_history() && self.format_version < CAD_MODEL_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("CAD model retained history requires native10".into())); }
+        self.validate_sheets()?;
+        self.validate_joints()?;
+        if (self.has_joints_history() || self.has_physical_admission_history()) && self.format_version < JOINTS_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("joint or physical-admission history requires native9".into())); }
+        if self.has_sheets_history() && self.format_version < SHEETS_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("drawing sheets history requires native8".into())); }
         if self.has_configurator_history() && self.format_version < STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("configurator history requires native6 or later".into())); }
-        if self.has_geo_foundation_history() && self.format_version != GEO_FOUNDATION_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("GEO/foundation history requires native7".into())); }
+        if self.has_geo_foundation_history() && self.format_version < GEO_FOUNDATION_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("GEO/foundation history requires native7 or later".into())); }
         self.validate_foundation_structural_retention()?;
         if self.has_foundation_structural_history() && self.format_version < FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION {
             return Err(CoreError::InvalidDocument("structural/foundation history requires native5".into()));
@@ -1722,6 +1790,9 @@ impl Document {
         self.validate_bim()?;
         self.verify_revision_states_and_counters()?;
         self.audit_geo_foundation_sources()?;
+        self.audit_cad_model_retention()?;
+        self.audit_sheets_retention()?;
+        self.audit_joints_retention()?;
         self.verify_index_consistency()?;
         Ok(())
     }

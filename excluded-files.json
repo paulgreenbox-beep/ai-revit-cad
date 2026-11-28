@@ -16,7 +16,7 @@
     "**/.vscode/**",
     "**/.idea/**",
     "**/*.{exe,dll,pdb,rlib,rmeta,log,tmp,bak,db,sqlite,pem,key,p12,pfx}",
-    "**/*.{dwg,dxf,step,stp,rvt,brep,ttf,otf,woff,woff2}",
+    "**/*.{dwg,dxf,nwd,nwc,step,stp,rvt,brep,ttf,otf,woff,woff2}",
     "deps/viewer_core/assets/**",
     "crates/desktop/src/bin/source13_persistence_client*",
     "crates/geotech_report/examples/*.archive.json"
@@ -25,8 +25,12 @@
     "No customer or real-site materials, including SAD RASTSVET.",
     "No private FH-87 mesh/BREP/identity-map assets or scene loader. Generic decoder source remains.",
     "No historical acceptance certificates, machine profiles, screenshots or compiled binaries.",
-    "No private SDK vendor or font/resource redistribution. SDK is fetched separately at a pinned public revision.",
+    "SDKs are external. The two listed, unmodified OFL fonts may ship with their upstream notices.",
     "Checked Windows UIA and raw live GPU diagnostic integrations are explicitly unsupported in the public SDK build; no legacy or CPU qualification fallback."
   ],
-  "included_test_source": "Small first-party synthetic regression inputs and independent numerical references, plus test-only recipes that generate large report fixtures outside the checkout."
+  "included_test_source": "Small first-party synthetic regression inputs and independent numerical references, plus test-only recipes that generate large report fixtures outside the checkout.",
+  "allowed_font_exceptions": [
+    "third_party/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf",
+    "third_party/fonts/noto-sans/NotoSans-Regular.ttf"
+  ]
 }

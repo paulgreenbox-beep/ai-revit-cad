@@ -169,7 +169,7 @@ impl StructuralConfiguratorDomain {
     pub fn snapshot(&self, id: EngineeringSnapshotId) -> Option<&ConfiguratorAnalysisSnapshot> {
         self.snapshots.get(&id)
     }
-    pub fn snapshot_status(&self, id: EngineeringSnapshotId) -> Option<EngineeringSnapshotStatus> {
+    pub(crate) fn snapshot_status(&self, id: EngineeringSnapshotId) -> Option<EngineeringSnapshotStatus> {
         self.snapshots.get(&id).map(|snapshot| {
             if self.current.as_ref() == Some(&snapshot.source) {
                 EngineeringSnapshotStatus::Current
@@ -483,6 +483,29 @@ pub(super) fn configurator_projection(
 impl Document {
     pub fn structural_configurator(&self) -> &StructuralConfiguratorDomain {
         &self.structural_configurator
+    }
+    /// Status of the complete physical binding. Existing configured archives
+    /// do not prove detailed joint provenance or include detailed joint mass,
+    /// cuts or strength. Once any joint/admission history is retained, fail
+    /// closed even for a newly saved archive, including across undo and redo.
+    pub fn configured_snapshot_status(
+        &self,
+        id: EngineeringSnapshotId,
+    ) -> Option<EngineeringSnapshotStatus> {
+        let analytic = self.structural_configurator.snapshot_status(id)?;
+        if self.has_joints_history() || self.has_physical_admission_history() {
+            return Some(EngineeringSnapshotStatus::Stale);
+        }
+        Some(analytic)
+    }
+    /// Currentness of the older analytical source alone. Its FrameSelfWeightOnly
+    /// scope excludes detailed joint mass, cuts and strength; this status is
+    /// not evidence of a current detailed physical or foundation-load binding.
+    pub fn configured_analytical_snapshot_status(
+        &self,
+        id: EngineeringSnapshotId,
+    ) -> Option<EngineeringSnapshotStatus> {
+        self.structural_configurator.snapshot_status(id)
     }
     /// Last successful explicit generation in this runtime, not a claim about
     /// the current revision after Undo/Redo. Open, replay and Clone start cold.

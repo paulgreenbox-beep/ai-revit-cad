@@ -1,6 +1,7 @@
 use crate::generator::{compute_offsets, preflight_section_station_budget};
 use crate::geometry;
 use crate::model::*;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 // These are input/resource bounds, not engineering acceptance limits.
@@ -365,6 +366,108 @@ fn valid_provenance(issues: &mut Vec<ValidationIssue>, provenance: &Provenance, 
         _ => {}
     }
 }
+
+/// Pin the existing four display dimensions without introducing another source
+/// of profile geometry. IEEE-754 bits and field names make the representation
+/// deterministic across serialization formats.
+pub fn physical_profile_dimensions_fingerprint(visual: &ProfileVisual) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"structural_configurator/physical_profile_dimensions/v1\0");
+    for (name, value) in [
+        ("width_m", visual.width_m),
+        ("depth_m", visual.depth_m),
+        ("web_thickness_m", visual.web_thickness_m),
+        ("flange_thickness_m", visual.flange_thickness_m),
+    ] {
+        digest.update((name.len() as u32).to_be_bytes());
+        digest.update(name.as_bytes());
+        digest.update(value.to_bits().to_be_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+fn physical_profile_admission_issues(profile: &MemberProfile) -> Vec<ValidationIssue> {
+    let Some(admission) = &profile.physical_admission else {
+        return Vec::new();
+    };
+
+    let mut issues = Vec::new();
+    let path = format!("/profiles/{}/physical_admission", profile.id);
+    valid_provenance(
+        &mut issues,
+        &admission.provenance,
+        format!("{path}/provenance"),
+    );
+    if admission.provenance != profile.provenance {
+        error(
+            &mut issues,
+            "PHYSICAL_PROFILE_PROVENANCE_MISMATCH",
+            format!("{path}/provenance"),
+            "Physical admission provenance must match the profile provenance",
+        );
+    }
+
+    let Some(visual) = &profile.visualization else {
+        error(
+            &mut issues,
+            "PHYSICAL_PROFILE_DIMENSIONS_MISSING",
+            format!("{path}/dimensions_fingerprint"),
+            "Physical admission requires the existing profile visualization dimensions",
+        );
+        return issues;
+    };
+
+    let dimensions = [
+        visual.width_m,
+        visual.depth_m,
+        visual.web_thickness_m,
+        visual.flange_thickness_m,
+    ];
+    if dimensions
+        .iter()
+        .any(|value| !value.is_finite() || *value <= 0.0)
+    {
+        error(
+            &mut issues,
+            "INVALID_PHYSICAL_PROFILE_GEOMETRY",
+            format!("{path}/dimensions_fingerprint"),
+            "Physical profile dimensions must be finite and positive",
+        );
+    } else if visual.web_thickness_m >= visual.width_m
+        || 2.0 * visual.flange_thickness_m >= visual.depth_m
+    {
+        error(
+            &mut issues,
+            "INVALID_PHYSICAL_PROFILE_GEOMETRY",
+            format!("{path}/dimensions_fingerprint"),
+            "Idealized I-section web and flanges must fit inside width and depth",
+        );
+    }
+
+    if admission.dimensions_fingerprint != physical_profile_dimensions_fingerprint(visual) {
+        error(
+            &mut issues,
+            "STALE_PHYSICAL_PROFILE_DIMENSIONS_FINGERPRINT",
+            format!("{path}/dimensions_fingerprint"),
+            "Physical admission dimensions fingerprint does not match the current visualization",
+        );
+    }
+    issues
+}
+
+/// Validate an authored physical-profile admission. A missing admission remains
+/// valid legacy input and does not promote display dimensions into clash geometry.
+pub fn validate_physical_profile_admission(
+    profile: &MemberProfile,
+) -> Result<(), ConfiguratorError> {
+    let issues = physical_profile_admission_issues(profile);
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(ConfiguratorError::InvalidConfiguration { issues })
+    }
+}
+
 fn validate_materials(
     config: &BuildingConfig,
     issues: &mut Vec<ValidationIssue>,
@@ -474,6 +577,7 @@ fn validate_profiles(
                 }
             }
         }
+        issues.extend(physical_profile_admission_issues(m));
     }
     ids
 }
@@ -1559,6 +1663,7 @@ mod tests {
                     note: "test".into(),
                 },
                 visualization: None,
+                physical_admission: None,
             }],
             foundation_assignments: vec![],
             allow_disconnected_analysis: false,
@@ -1713,5 +1818,103 @@ mod tests {
         assert!(!issues
             .iter()
             .any(|issue| issue.severity == IssueSeverity::Error));
+    }
+
+    fn profile_with_physical_admission() -> MemberProfile {
+        let mut profile = config().profiles.remove(0);
+        let visual = ProfileVisual {
+            width_m: 0.2,
+            depth_m: 0.4,
+            web_thickness_m: 0.01,
+            flange_thickness_m: 0.02,
+        };
+        profile.visualization = Some(visual.clone());
+        profile.physical_admission = Some(PhysicalProfileAdmission {
+            shape: PhysicalProfileShape::IdealizedIWithoutFillets,
+            dimension_source: PhysicalProfileDimensionSource::ExistingVisualization,
+            dimensions_fingerprint: physical_profile_dimensions_fingerprint(&visual),
+            provenance: profile.provenance.clone(),
+            scope: PhysicalProfileAdmissionScope::GeometryOnly,
+        });
+        profile
+    }
+
+    fn assert_profile_admission_error(profile: &MemberProfile, code: &str) {
+        let error = validate_physical_profile_admission(profile)
+            .expect_err("invalid physical admission must be rejected");
+        match error {
+            ConfiguratorError::InvalidConfiguration { issues } => {
+                assert!(has(&issues, code), "expected {code}, got {issues:?}");
+            }
+            other => panic!("unexpected admission error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn visualization_does_not_admit_legacy_profile_and_none_roundtrips_omitted() {
+        let mut profile = config().profiles.remove(0);
+        profile.visualization = Some(ProfileVisual {
+            width_m: 0.2,
+            depth_m: 0.4,
+            web_thickness_m: 0.01,
+            flange_thickness_m: 0.02,
+        });
+        assert!(validate_physical_profile_admission(&profile).is_ok());
+
+        let serialized = serde_json::to_value(&profile).expect("serialize legacy profile");
+        assert!(serialized.get("physical_admission").is_none());
+        let restored: MemberProfile =
+            serde_json::from_value(serialized).expect("read legacy profile without admission");
+        assert_eq!(restored, profile);
+        assert!(restored.physical_admission.is_none());
+    }
+
+    #[test]
+    fn changed_visual_dimensions_make_physical_admission_stale() {
+        let mut profile = profile_with_physical_admission();
+        profile.visualization.as_mut().unwrap().depth_m += 0.001;
+        assert_profile_admission_error(
+            &profile,
+            "STALE_PHYSICAL_PROFILE_DIMENSIONS_FINGERPRINT",
+        );
+
+        let mut building = config();
+        building.profiles[0] = profile;
+        assert!(has(
+            &validate_config(&building),
+            "STALE_PHYSICAL_PROFILE_DIMENSIONS_FINGERPRINT"
+        ));
+    }
+
+    #[test]
+    fn admission_rejects_invalid_i_geometry_even_with_a_current_pin() {
+        let mut profile = profile_with_physical_admission();
+        let visual = profile.visualization.as_mut().unwrap();
+        visual.web_thickness_m = visual.width_m;
+        profile
+            .physical_admission
+            .as_mut()
+            .unwrap()
+            .dimensions_fingerprint =
+            physical_profile_dimensions_fingerprint(profile.visualization.as_ref().unwrap());
+        assert_profile_admission_error(&profile, "INVALID_PHYSICAL_PROFILE_GEOMETRY");
+    }
+
+    #[test]
+    fn admission_requires_present_dimensions_and_matching_explicit_provenance() {
+        let mut profile = profile_with_physical_admission();
+        profile.visualization = None;
+        assert_profile_admission_error(&profile, "PHYSICAL_PROFILE_DIMENSIONS_MISSING");
+
+        let mut profile = profile_with_physical_admission();
+        profile.physical_admission.as_mut().unwrap().provenance = Provenance::Manual {
+            reference: "detail A-12".into(),
+        };
+        assert_profile_admission_error(&profile, "PHYSICAL_PROFILE_PROVENANCE_MISMATCH");
+
+        let mut profile = profile_with_physical_admission();
+        profile.provenance = Provenance::Synthetic { note: " ".into() };
+        profile.physical_admission.as_mut().unwrap().provenance = profile.provenance.clone();
+        assert_profile_admission_error(&profile, "INVALID_PROVENANCE");
     }
 }

@@ -42,7 +42,7 @@ pub use reduced_3d::{
 };
 pub use scene::{
     ExactBoxPart, ExactGeometryRef, ExactGeometrySource, ObjectId, RenderTexture, Scene,
-    SceneObject, Transform3,
+    SceneObject, SceneOwnerToken, Transform3,
 };
 pub use section::{SectionBounds, SectionBox, SectionBoxError, SectionMode};
 pub use state::{NavigationPivot, ViewerState};

@@ -208,6 +208,12 @@ pub struct ValidationResult {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RevisionDiff {
+    #[serde(default, skip_serializing_if = "CadModelDelta::is_empty")]
+    pub cad_model: CadModelDelta,
+    #[serde(default, skip_serializing_if = "JointDelta::is_empty")]
+    pub joints: JointDelta,
+    #[serde(default, skip_serializing_if = "SheetDelta::is_empty")]
+    pub sheets: SheetDelta,
     #[serde(default, skip_serializing_if = "GeoFoundationDelta::is_empty")]
     pub geo_foundation: GeoFoundationDelta,
     #[serde(default, skip_serializing_if = "FoundationStructuralDelta::is_empty")]
@@ -272,6 +278,12 @@ pub struct HistoryMetrics {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct RevisionState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cad_model: Option<CadModelDomain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) joints: Option<JointsDomain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sheets: Option<SheetsDomain>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) geo_foundation: Option<GeoFoundationDomain>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1107,6 +1119,9 @@ impl Document {
             elements.insert(e.id, resolved);
         }
         Ok(RevisionState {
+            cad_model: cad_model::cad_model_projection(&self.cad_model, None),
+            joints: joints::joints_projection(&self.joints, None),
+            sheets: sheets::sheets_projection(&self.sheets, None),
             geo_foundation: geo_foundation::geo_foundation_projection(&self.geo_foundation, None),
             structural_configurator: configured_building::configurator_projection(&self.structural_configurator, None),
             foundation_structural: foundation_structural::foundation_structural_projection(&self.foundation_structural, None),
@@ -1145,6 +1160,9 @@ impl Document {
         let current = self.reconstruct_revision_state(self.revision)?;
         let expected = self.revision_state()?;
         if current.elements != expected.elements
+            || current.cad_model != expected.cad_model
+            || current.joints != expected.joints
+            || current.sheets != expected.sheets
             || current.geo_foundation != expected.geo_foundation
             || current.structural_configurator != expected.structural_configurator
             || current.foundation_structural != expected.foundation_structural
@@ -1212,6 +1230,9 @@ impl Document {
         max_operation = max_operation.max(self.foundation_structural.high_water());
         max_operation = max_operation.max(self.structural_configurator.high_water());
         max_operation = max_operation.max(self.geo_foundation.high_water());
+        max_operation = max_operation.max(self.joints.high_water());
+        max_operation = max_operation.max(self.cad_model.high_water());
+        max_operation = max_operation.max(self.sheets.high_water());
         let _scan = self.scan_counters.track("persisted_history_audit", self.revision_states.values().map(|s|s.elements.len()).sum(), self.revision_states.values().map(|s|s.relationships.len()).sum(), "validate persisted checkpoints, deltas, sources and historical allocation high-water marks", true);
         for (revision, state) in &self.revision_states {
             self.verify_delta_projection(*revision, state)?;
@@ -1230,6 +1251,9 @@ impl Document {
                 }
                 for change in &delta.changes {
                     match change {
+                        Change::Joints { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
+                        Change::CadModel { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
+                        Change::Sheets { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                         Change::GeoFoundation { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                         Change::StructuralConfigurator { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                         Change::FoundationStructural { before, after } => {
@@ -1316,6 +1340,9 @@ impl Document {
                 let mut local = AllocationCounters::default();
                 for change in &delta.changes {
                     match change {
+                        Change::Joints { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
+                        Change::CadModel { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
+                        Change::Sheets { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
                         Change::GeoFoundation { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
                         Change::StructuralConfigurator { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
                         Change::FoundationStructural { before, after } => local.operation = local.operation.max(before.high_water()).max(after.high_water()),
@@ -1367,6 +1394,9 @@ impl Document {
             }
             if let Some(domain) = &state.structural_configurator { domain.validate(self.document_uuid)?; max_operation = max_operation.max(domain.high_water()); }
             if let Some(domain) = &state.geo_foundation { domain.validate(self.document_uuid)?; max_operation = max_operation.max(domain.high_water()); }
+            if let Some(domain) = &state.joints { domain.validate(self.document_uuid)?; max_operation = max_operation.max(domain.high_water()); }
+            if let Some(domain) = &state.cad_model { domain.validate(self.document_uuid)?; max_operation = max_operation.max(domain.high_water()); }
+            if let Some(domain) = &state.sheets { domain.validate(self.document_uuid)?; max_operation = max_operation.max(domain.high_water()); }
             if let Some(domain) = &state.foundation_structural {
                 domain.validate(self.document_uuid)?;
                 max_operation = max_operation.max(domain.high_water());
@@ -1444,6 +1474,9 @@ impl Document {
         for entry in self.undo_stack.iter().chain(&self.redo_stack) {
             for change in &entry.changes {
                 match change {
+                        Change::Joints { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
+                        Change::CadModel { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
+                        Change::Sheets { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                     Change::GeoFoundation { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                     Change::StructuralConfigurator { before, after } => { before.validate(self.document_uuid)?; after.validate(self.document_uuid)?; max_operation = max_operation.max(before.high_water()).max(after.high_water()); }
                     Change::FoundationStructural { before, after } => {
@@ -1518,7 +1551,10 @@ impl Document {
         let mut ids = BTreeSet::new();
         for c in changes {
             match c {
-                Change::GeoFoundation { .. }
+                Change::CadModel { .. }
+                | Change::Joints { .. }
+                | Change::Sheets { .. }
+                | Change::GeoFoundation { .. }
                 | Change::StructuralConfigurator { .. }
                 | Change::FoundationStructural { .. }
                 | Change::EngineeringCase { .. }
@@ -1831,6 +1867,9 @@ impl Document {
         self.validate_local_foundation_structural(changes)?;
         self.validate_local_configurator(changes)?;
         self.validate_local_geo_foundation(changes)?;
+        self.validate_local_cad_model(changes)?;
+        self.validate_local_sheets(changes)?;
+        self.validate_local_joints(changes)?;
         let elements: BTreeSet<_> = affected.iter().chain(dirty).copied().collect();
         let mut relationships = BTreeSet::new();
         for id in &elements {

@@ -707,6 +707,7 @@ impl App {
                 "quantities.get", "quantities.batch", "quantities.by_class", "quantities.by_type", "quantities.by_level",
                 "spatial.bounds_query", "spatial.intersects_query",
                 "drawing.list", "drawing.observe", "drawing.entities", "drawing.entity.inspect", "drawing.layers",
+                "drawing.import.assets",
                 "drawing.view.state", "drawing.ui.state", "drawing.performance",
                 "geotech.slope.inspect", "geotech.slope.geometry", "geotech.slope.report"
             ],
@@ -721,13 +722,15 @@ impl App {
                 "workspace.set", "drawing.activate", "drawing.camera.set", "drawing.camera.pan", "drawing.camera.zoom", "drawing.camera.fit",
                 "drawing.selection.set", "drawing.ui.tool", "drawing.ui.numeric", "drawing.ui.native_input",
                 "drawing.reference.create", "drawing.import.dxf.preview", "drawing.import.dxf.commit",
-                "drawing.import.lab.preview", "drawing.import.lab.commit", "drawing.export",
+                "drawing.import.lab.preview", "drawing.import.lab.commit",
+                "drawing.import.acadsharp.preview", "drawing.import.acadsharp.commit", "drawing.export",
                 "geotech.slope.create", "geotech.slope.update", "geotech.slope.analyze", "geotech.slope.candidates"
             ],
             "authentication": {
                 "environment_variable": if cfg!(target_os = "linux") { Value::Null } else { json!("AI_REVIT_API_TOKEN") },
                 "source": if cfg!(target_os = "linux") { "private_fixed_0600_startup_token" } else { "environment" },
                 "required_for_write_methods": true,
+                "authenticated_read_methods": ["drawing.import.assets"],
                 "configured": api_token_is_configured()
             }
         })
@@ -880,6 +883,10 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let (_, bytes) = file_guard::FilePolicy::from_environment()?.read(Path::new(&path),file_guard::MAX_PROJECT_BYTES)?;
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+        self.open_document_text(cx, &path, text)
+    }
+
+    pub(super) fn open_document_text(&mut self, cx: &mut Cx, path: &str, text: &str) -> Result<Value, String> {
         match Document::from_json_str(text) {
             Ok(document) => {
                 let name = document.name().to_owned();
@@ -892,7 +899,7 @@ impl App {
                 self.semantic_selection = None;
                 self.history_page = 0;
                 self.sync_document_defaults();
-                self.ui.widget(cx, ids!(path_input)).set_text(cx, &path);
+                self.ui.widget(cx, ids!(path_input)).set_text(cx, path);
                 self.refresh_unified_after_commit(cx, true);
                 self.set_status(cx, &format!("Открыт файл: {path}"));
                 // Open shows retained evidence without dispatching a solver or
@@ -1090,25 +1097,7 @@ impl App {
             path.set_extension("png");
         }
         path = file_guard::FilePolicy::from_environment()?.output(&path)?;
-        // Circular uses its own CadViewport. Never export the hidden BIM view
-        // while the circular panel is active, including its 2D section mode.
-        let export_viewport = if self.circular_ui.panel.active {
-            self.ui.widget(cx, ids!(circular_viewport))
-        } else {
-            self.viewport_widget(cx)
-        };
-        let result = if self.circular_ui.panel.active && !self.circular_ui.panel.view_3d {
-            if let Some(mut viewport) = export_viewport.borrow_mut::<CadViewport>() {
-                viewport.cancel_gpu_export(cx);
-            }
-            Err("GPU_VIEWPORT_UNAVAILABLE: circular 2D view has no 3D viewport; select circular 3D before GPU PNG export".to_owned())
-        } else {
-            export_viewport
-                .borrow_mut::<CadViewport>()
-                .ok_or_else(|| "3D viewport is not ready".to_owned())
-                .and_then(|mut viewport| viewport.try_export_gpu_png(cx, &path))
-        };
-        match result {
+        match self.try_export_png_in_active_workspace(cx, &path) {
             Ok(mut observation) => {
                 self.set_status(
                     cx,
@@ -1118,11 +1107,72 @@ impl App {
                 observation["exported"] = json!(true);
                 Ok(observation)
             }
+            Err(error) if error.starts_with("GPU_FRAME_NOT_READY")
+                || error.starts_with("GPU_READBACK_PENDING") => Err(error),
             Err(error) => {
                 self.set_status(cx, &format!("Ошибка экспорта PNG: {error}"));
                 Err(error)
             }
         }
+    }
+
+    pub(super) fn active_gpu_export_binding(&self, cx: &Cx) -> Option<viewport::GpuExportBinding> {
+        use viewport::GpuExportWorkspace;
+
+        // The child BIM view can still report visible after a different owner
+        // hides its parent. Consult the presentation owner as well as the hosts.
+        if self.nwd_preview_is_visible()
+            || self.drawing_sheets_ui.active || self.geo_foundation_ui.active
+            || self.structural_configurator_ui.active || self.foundation_structural_ui.active
+            || self.geotech_ui.active || !self.ui.widget(cx, ids!(viewport_panel)).visible()
+        {
+            return None;
+        }
+        let workspace = if self.circular_ui.panel.active {
+            (self.circular_ui.panel.view_3d && self.ui.widget(cx, ids!(circular_viewport_host)).visible())
+                .then_some(GpuExportWorkspace::Circular)?
+        } else {
+            (!self.drafting_ui.active_2d && self.ui.widget(cx, ids!(viewport_3d_host)).visible())
+                .then_some(GpuExportWorkspace::Bim)?
+        };
+        let document = self.document.as_ref()?;
+        Some(viewport::GpuExportBinding {
+            workspace,
+            document_uuid: *document.document_uuid.as_bytes(),
+            document_generation: self.api_document_generation,
+            document_revision: document.revision(),
+        })
+    }
+
+    pub(super) fn gpu_export_viewport(&self, cx: &Cx, workspace: viewport::GpuExportWorkspace) -> WidgetRef {
+        match workspace {
+            viewport::GpuExportWorkspace::Bim => self.viewport_widget(cx),
+            viewport::GpuExportWorkspace::Circular => self.ui.widget(cx, ids!(circular_viewport)),
+        }
+    }
+
+    pub(super) fn sync_gpu_export_bindings(&self, cx: &mut Cx) -> Option<viewport::GpuExportBinding> {
+        let active = self.active_gpu_export_binding(cx);
+        for workspace in [viewport::GpuExportWorkspace::Bim, viewport::GpuExportWorkspace::Circular] {
+            if let Some(mut viewport) = self.gpu_export_viewport(cx, workspace).borrow_mut::<CadViewport>() {
+                viewport.set_gpu_export_binding(cx, active.filter(|binding| binding.workspace == workspace));
+            }
+        }
+        active
+    }
+
+    pub(super) fn try_export_png_in_active_workspace(&self, cx: &mut Cx, path: &Path) -> Result<Value, String> {
+        let binding = self.sync_gpu_export_bindings(cx).ok_or_else(||
+            "GPU_VIEWPORT_UNAVAILABLE: switch to a supported visible 3D view before exporting PNG".to_owned()
+        )?;
+        let mut observation = self.gpu_export_viewport(cx, binding.workspace)
+            .borrow_mut::<CadViewport>()
+            .ok_or_else(|| "GPU_VIEWPORT_UNAVAILABLE: 3D viewport is not ready".to_owned())?
+            .try_export_gpu_png(cx, path)?;
+        observation["document_uuid"] = json!(self.document.as_ref().map(|document| document.document_uuid.to_string()));
+        observation["process_id"] = json!(std::process::id());
+        observation["process_image"] = json!(std::env::current_exe().ok());
+        Ok(observation)
     }
 
     fn request_path(&self, cx: &Cx, params: &Value) -> String {

@@ -1,6 +1,9 @@
 //! Bounded lexical validation that must run before CADCraft's permissive parser.
+//! Raw UTF-8 is accepted only for group 1 of modern model-space TEXT; other DXF
+//! values reject raw UTF-8. Legacy single-byte and CIF decoding are unsupported.
 
 use cadcraft_dxf::Kind;
+use crate::text::{MAX_DXF_TEXT_BYTES, decode_dxf_unicode_escapes};
 
 pub(crate) const MAX_DXF_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_DXF_TAGS: usize = 200_000;
@@ -53,11 +56,12 @@ fn preflight_ascii_with_limits<'a>(
 
     let content = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     if content.iter().any(|byte| {
-        *byte > 0x7F || *byte == 0 || (*byte < 0x20 && !matches!(*byte, b'\r' | b'\n' | b'\t'))
+        *byte == 0 || (*byte < 0x20 && !matches!(*byte, b'\r' | b'\n' | b'\t'))
     }) {
-        return Err("DXF input must be printable 7-bit ASCII (UTF-8 BOM is allowed)".into());
+        return Err("DXF input contains a forbidden byte control".into());
     }
-    let text = std::str::from_utf8(content).map_err(|_| "DXF input is not valid ASCII")?;
+    let text = std::str::from_utf8(content)
+        .map_err(|_| "DXF input must be valid UTF-8; legacy single-byte encodings are unsupported")?;
     let line_count = text.lines().count();
     if line_count == 0 || line_count % 2 != 0 {
         return Err("DXF must contain complete group-code/value line pairs".into());
@@ -109,7 +113,91 @@ fn preflight_ascii_with_limits<'a>(
         });
     }
 
+    validate_text_encoding(&raw)?;
     Ok((raw, content))
+}
+
+fn validate_text_encoding(raw: &[RawTag]) -> Result<(), String> {
+    let mut section = String::new();
+    let mut record = String::new();
+    let mut acad_version: Option<String> = None;
+    let mut duplicate_acad_version = false;
+    let mut saw_raw_utf8_text = false;
+
+    for (index, tag) in raw.iter().enumerate() {
+        if tag.code == 0 && tag.value.eq_ignore_ascii_case("SECTION") {
+            section = raw
+                .get(index + 1)
+                .filter(|name| name.code == 2)
+                .map(|name| name.value.to_ascii_uppercase())
+                .unwrap_or_default();
+            record.clear();
+            continue;
+        }
+        if tag.code == 0 && tag.value.eq_ignore_ascii_case("ENDSEC") {
+            section.clear();
+            record.clear();
+            continue;
+        }
+        if section == "ENTITIES" && tag.code == 0 {
+            record = tag.value.to_ascii_uppercase();
+        }
+
+        if section == "HEADER" && tag.code == 9 && tag.value.eq_ignore_ascii_case("$ACADVER") {
+            if let Some(version) = raw.get(index + 1).filter(|value| value.code == 1) {
+                if acad_version.replace(version.value.clone()).is_some() {
+                    duplicate_acad_version = true;
+                }
+            }
+        }
+
+        if section == "ENTITIES"
+            && matches!(record.as_str(), "TEXT" | "MTEXT")
+            && matches!(tag.code, 1 | 3)
+        {
+            if tag.value.len() > MAX_DXF_TEXT_BYTES {
+                return Err(format!(
+                    "line {}: DXF text value exceeds the {} byte limit",
+                    tag.line + 1,
+                    MAX_DXF_TEXT_BYTES
+                ));
+            }
+            decode_dxf_unicode_escapes(&tag.value)
+                .map_err(|message| format!("line {}: {message}", tag.line + 1))?;
+        }
+
+        if !tag.value.is_ascii() {
+            saw_raw_utf8_text = true;
+            if section != "ENTITIES" || record != "TEXT" || tag.code != 1 {
+                return Err(format!(
+                    "line {}: raw UTF-8 is supported only in TEXT group 1",
+                    tag.line + 1
+                ));
+            }
+            if tag.value.len() > MAX_DXF_TEXT_BYTES {
+                return Err(format!(
+                    "line {}: raw UTF-8 TEXT exceeds the {} byte limit",
+                    tag.line + 1,
+                    MAX_DXF_TEXT_BYTES
+                ));
+            }
+        }
+    }
+
+    if saw_raw_utf8_text {
+        let known_modern_version = acad_version.as_deref().is_some_and(|value| {
+            ["AC1021", "AC1024", "AC1027", "AC1032"]
+                .iter()
+                .any(|known| value.eq_ignore_ascii_case(known))
+        });
+        if duplicate_acad_version || !known_modern_version {
+            return Err(
+                "raw UTF-8 TEXT requires one supported modern $ACADVER declaration: AC1021, AC1024, AC1027, or AC1032"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn validate_typed_value(code: i32, value: &str, line: usize) -> Result<(), String> {
@@ -185,9 +273,58 @@ mod tests {
     }
 
     #[test]
-    fn rejects_binary_and_non_ascii_input() {
+    fn rejects_binary_and_invalid_utf8_input() {
         assert!(preflight_ascii(b"AutoCAD Binary DXF\r\n\x1a\0garbage").is_err());
         assert!(preflight_ascii(b"1\n\xE9\n").is_err());
+    }
+
+    fn text_fixture(version: &str, entity: &str) -> Vec<u8> {
+        format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entity}0\nENDSEC\n0\nEOF\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn accepts_unicode_escapes_and_modern_utf8_text_only_in_declared_scope() {
+        let escaped = text_fixture(
+            "AC1015",
+            "0\nTEXT\n1\n\\U+041A\\U+041C-01\n",
+        );
+        assert!(preflight_ascii(&escaped).is_ok());
+
+        let modern_utf8 = text_fixture("AC1021", "0\nTEXT\n1\nКМ-01\n");
+        assert!(preflight_ascii(&modern_utf8).is_ok());
+
+        let legacy_utf8 = text_fixture("AC1018", "0\nTEXT\n1\nКМ-01\n");
+        assert!(preflight_ascii(&legacy_utf8)
+            .expect_err("legacy DXF cannot contain raw UTF-8 TEXT")
+            .contains("AC1021"));
+
+        let unknown_version = text_fixture("AC9999", "0\nTEXT\n1\nКМ-01\n");
+        assert!(preflight_ascii(&unknown_version)
+            .expect_err("unknown version code does not qualify for raw UTF-8")
+            .contains("AC1032"));
+
+        let utf8_mtext = text_fixture("AC1021", "0\nMTEXT\n1\nКМ-01\n");
+        assert!(preflight_ascii(&utf8_mtext)
+            .expect_err("MTEXT is outside the raw UTF-8 text subset")
+            .contains("only in TEXT group 1"));
+    }
+
+    #[test]
+    fn rejects_malformed_unicode_escapes_controls_and_raw_utf8_outside_text() {
+        for value in ["\\U+12G4", "\\U+123", "\\U+D800", "\\U+000A"] {
+            let bytes = text_fixture("AC1021", &format!("0\nTEXT\n1\n{value}\n"));
+            assert!(
+                preflight_ascii(&bytes).is_err(),
+                "accepted malformed Unicode TEXT value {value:?}"
+            );
+        }
+        let utf8_layer = text_fixture("AC1021", "0\nTEXT\n8\nКириллица\n");
+        assert!(preflight_ascii(&utf8_layer)
+            .expect_err("UTF-8 layer names are not in this adapter subset")
+            .contains("only in TEXT group 1"));
     }
 
     #[test]

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "family": "IBM Plex Sans",
+  "style": "Regular",
+  "file": "IBMPlexSans-Regular.ttf",
+  "bytes": 200500,
+  "sha256": "975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5",
+  "upstream_git_blob_sha": "bd6817d5202895da5ac4fad88de3da71e652881a",
+  "source_url": "https://github.com/IBM/plex/blob/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf",
+  "license": "OFL-1.1",
+  "license_file": "OFL.txt",
+  "license_sha256": "37784b44044a4ffd9256702b7c0982c37e5c8887ba90c6dca0479aea93dc898d",
+  "upstream_license_blob_sha": "c35c4c618fab33da8695177b3a6cefe0810b7b28",
+  "unmodified_font_bytes": true,
+  "reserved_font_name": "Plex",
+  "units_per_em": 1000,
+  "embedding_fs_type": 0,
+  "required_cyrillic_corpus_glyphs_present": [
+    "КМ-01",
+    "План металлического каркаса",
+    "Разрез 1-1",
+    "Узел крепления раскоса",
+    "Опорная плита",
+    "Анкерный болт",
+    "Отметка верха колонны"
+  ],
+  "audit_scope": "Official upstream bytes/blob identity, supplied OFL notice and basic cmap/embedding inspection; no blanket font-format or complex shaping certification",
+  "required_corpus_source": "Exact UTF-8 attachment section 14, not shell-encoded literals"
+}

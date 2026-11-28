@@ -6,10 +6,13 @@ license.workspace = true
 
 [features]
 default = []
+solid-occt = ["solid_core/occt"]
 # Local, bounded dispatcher gates for native acceptance. Never enable in delivery.
 native-boundary-harness = []
 
 [dependencies]
+navisworks_bridge.workspace = true
+solid_core.workspace = true
 geo_core.workspace = true
 geotech_core.workspace = true
 geotech_jobs.workspace = true
@@ -23,12 +26,15 @@ ai_revit_geometry.workspace = true
 viewer_core.workspace = true
 makepad-widgets.workspace = true
 makepad-xr.workspace = true
+makepad-ai-services.workspace = true
 png.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 sha2.workspace = true
 drafting_core.workspace = true
 drafting_interop.workspace = true
+drawing_sheets.workspace = true
+cad_interop.workspace = true
 
 [dev-dependencies]
 ai_revit_core = { workspace = true, features = ["test-fixtures"] }

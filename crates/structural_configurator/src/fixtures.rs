@@ -101,6 +101,7 @@ pub fn fixture(kind: FixtureKind) -> BuildingConfig {
                 note: "Explicit synthetic fixture properties; not a catalogue section".into(),
             },
             visualization: None,
+            physical_admission: None,
         }],
         foundation_assignments: Vec::new(),
         allow_disconnected_analysis: kind == FixtureKind::IndependentJoint,

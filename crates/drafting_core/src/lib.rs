@@ -14,6 +14,8 @@ mod ids;
 mod model;
 mod source;
 mod view;
+mod editing;
+mod dimensions;
 
 pub use commands::*;
 pub use cache::*;
@@ -23,6 +25,8 @@ pub use ids::*;
 pub use model::*;
 pub use source::*;
 pub use view::*;
+pub use editing::*;
+pub use dimensions::*;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

@@ -413,41 +413,53 @@ pub fn scene(
         return Ok(output);
     }
 
-    if input.options.show_terrain {
-        add_terrain_scene(input, model, &mut output, &mut budget)?;
-    }
-    if input.options.show_contacts {
-        match input.resolved.query(&GeoQuery::LayerVolumes) {
-            Ok(result) if result.status == QueryStatus::Known => {
-                output.status.push(
-                    "LAYER VOLUME GATE · Core status KNOWN; drawing explicit TIN prisms; numeric volume totals are not displayed.".into(),
-                );
-                for reason in &result.reasons {
-                    output.status.push(format!("LAYER VOLUME CORE · {reason}"));
-                }
-                add_layer_volume_scene(input, model, &mut output, &mut budget)?;
-            }
-            Ok(result) => {
-                if result.reasons.is_empty() {
-                    output.status.push(format!(
-                        "LAYER VOLUME HOLD · Core status {:?} returned no reason; contact surfaces remain display-only.",
-                        result.status
-                    ));
-                } else {
+    let model_view = if input.options.show_terrain || input.options.show_contacts {
+        let model_view = geo_core::build_geo_model_view(input.resolved)
+            .map_err(|error| format!("GEO MODEL VIEW HOLD · {error}"))?;
+        append_geo_model_view_status(&model_view, &mut output.status);
+        Some(model_view)
+    } else {
+        None
+    };
+    if let Some(model_view) = model_view.as_ref() {
+        if input.options.show_terrain {
+            add_terrain_scene(input, model, model_view, &mut output, &mut budget)?;
+        }
+        // Preserve authored closed-layer source identities when the Core volume
+        // gate is Known; unsupported closures retain the supported facet fallback.
+        if input.options.show_contacts {
+            match input.resolved.query(&GeoQuery::LayerVolumes) {
+                Ok(result) if result.status == QueryStatus::Known => {
+                    output.status.push(
+                        "LAYER VOLUME GATE · Core status KNOWN; drawing explicit TIN prisms; numeric volume totals are not displayed.".into(),
+                    );
                     for reason in &result.reasons {
+                        output.status.push(format!("LAYER VOLUME CORE · {reason}"));
+                    }
+                    add_layer_volume_scene(input, model, &mut output, &mut budget)?;
+                }
+                Ok(result) => {
+                    if result.reasons.is_empty() {
                         output.status.push(format!(
-                            "LAYER VOLUME HOLD · Core status {:?} · {reason} · contact surfaces remain display-only.",
+                            "LAYER VOLUME HOLD · Core status {:?} returned no reason; contact surfaces remain display-only.",
                             result.status
                         ));
+                    } else {
+                        for reason in &result.reasons {
+                            output.status.push(format!(
+                                "LAYER VOLUME HOLD · Core status {:?} · {reason} · contact surfaces remain display-only.",
+                                result.status
+                            ));
+                        }
                     }
+                    add_contact_scene(input, model, model_view, &mut output, &mut budget)?;
                 }
-                add_contact_scene(input, model, &mut output, &mut budget)?;
-            }
-            Err(error) => {
-                output.status.push(format!(
-                    "LAYER VOLUME HOLD · Core query error: {error} · contact surfaces remain display-only."
-                ));
-                add_contact_scene(input, model, &mut output, &mut budget)?;
+                Err(error) => {
+                    output.status.push(format!(
+                        "LAYER VOLUME HOLD · Core query error: {error} · contact surfaces remain display-only."
+                    ));
+                    add_contact_scene(input, model, model_view, &mut output, &mut budget)?;
+                }
             }
         }
     }
@@ -1131,12 +1143,15 @@ fn add_source_bounds(
 fn add_terrain_scene(
     input: &GeoFoundationRenderInput<'_>,
     model: &GroundModel,
+    model_view: &geo_core::GeoModelView,
     output: &mut GeoFoundationRenderScene,
     budget: &mut RenderBudget,
 ) -> Result<(), String> {
-    let records = &input.resolved.snapshot.records;
-    for triangle in &model.triangles {
-        let points = triangle_world_points(triangle, records)?;
+    for facet in &model_view.terrain_facets {
+        let points = std::array::from_fn(|index| {
+            let point = facet.vertices_m[index];
+            Vec3::new(point[0], point[1], point[2])
+        });
         let points = orient_triangle_z_up(points);
         add_scene_object(
             input,
@@ -1144,12 +1159,12 @@ fn add_terrain_scene(
             budget,
             GeoPick::TerrainTriangle {
                 model_id: model.id.clone(),
-                triangle_id: triangle.id.clone(),
+                triangle_id: facet.triangle_id.clone(),
             },
-            format!("Explicit TIN terrain triangle {}", triangle.id.as_str()),
+            format!("Supported GEO terrain facet {}", facet.triangle_id.as_str()),
             vec![Triangle::new(0, points[0], points[1], points[2])],
             COLOR_TERRAIN,
-            triangle_sources(triangle, model, records)?,
+            facet.source_ids.iter().cloned().collect(),
             None,
             None,
         )?;
@@ -1383,9 +1398,71 @@ fn triangular_prism_triangles(top: [Vec3; 3], bottom: [Vec3; 3]) -> Vec<Triangle
     triangles
 }
 
+fn append_geo_model_view_status(view: &geo_core::GeoModelView, status: &mut Vec<String>) {
+    let provenance = &view.provenance;
+    let scenario = provenance
+        .selection
+        .scenario_id
+        .as_ref()
+        .map(|id| id.as_str())
+        .unwrap_or("none");
+    status.push(format!(
+        "GEO MODEL VIEW · snapshot {} · source document {} operation {} · selection {}/{} · selection fingerprint {} · content fingerprint {} · {} source IDs.",
+        provenance.snapshot_id.as_str(),
+        provenance.source_revision.document_uuid.as_str(),
+        provenance.source_revision.operation_id,
+        provenance.selection.model_id.as_str(),
+        scenario,
+        provenance.selection_fingerprint,
+        provenance.content_fingerprint,
+        provenance.source_ids.len()
+    ));
+    status.push(
+        "GEO MODEL VIEW SCOPE · mesh display only; Known does not establish complete soil parameters, a water surface, or engineering acceptance."
+            .into(),
+    );
+
+    let supported = view.terrain_facets.len();
+    let omitted = view.omitted_cells.len();
+    let declared = supported.saturating_add(omitted);
+    if omitted == 0 && view.status == QueryStatus::Known {
+        status.push(format!(
+            "GEO MESH COVERAGE · all {declared} declared cells have supported Core facets."
+        ));
+    } else {
+        status.push(format!(
+            "GEO MESH PARTIAL/HOLD · status {:?} · {supported}/{declared} declared cells rendered; {omitted} cells withheld whole. No unsupported face was filled or bridged.",
+            view.status
+        ));
+        for reason in view.reasons.iter().take(8) {
+            status.push(format!("GEO MESH HOLD · {reason}"));
+        }
+        for cell in view.omitted_cells.iter().take(16) {
+            status.push(format!(
+                "GEO CELL HOLD · triangle {} · {:?} · {} · source IDs [{}]",
+                cell.triangle_id.as_str(),
+                cell.status,
+                cell.reasons.join("; "),
+                cell.source_ids
+                    .iter()
+                    .map(SourceId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if omitted > 16 {
+            status.push(format!(
+                "GEO CELL HOLD · {} additional omitted cells remain withheld from rendering.",
+                omitted - 16
+            ));
+        }
+    }
+}
+
 fn add_contact_scene(
     input: &GeoFoundationRenderInput<'_>,
     model: &GroundModel,
+    model_view: &geo_core::GeoModelView,
     output: &mut GeoFoundationRenderScene,
     budget: &mut RenderBudget,
 ) -> Result<(), String> {
@@ -1394,26 +1471,13 @@ fn add_contact_scene(
         if !ige_is_visible(input.options, &contact.ige_id) {
             continue;
         }
-        let mut triangles = Vec::new();
-        let mut sources: BTreeSet<SourceId> = contact.source_ids.iter().cloned().collect();
         let mut unknown_markers = BTreeSet::new();
         for triangle in &model.triangles {
-            let mut vertices = [Vec3::ZERO; 3];
-            let mut all_known = true;
-            for (index, borehole_id) in triangle.vertices.iter().enumerate() {
+            for borehole_id in &triangle.vertices {
                 let borehole = required_borehole(records, borehole_id)?;
                 match contact.elevations_abs_m.get(borehole_id) {
-                    Some(Parameter::Known { value, source_ids, .. }) => {
-                        validate_scalar(*value, "contact elevation")?;
-                        vertices[index] = Vec3::new(
-                            borehole.collar_m[0],
-                            borehole.collar_m[1],
-                            *value,
-                        );
-                        sources.extend(source_ids.iter().cloned());
-                    }
+                    Some(Parameter::Known { .. }) => {}
                     Some(Parameter::Missing { .. }) | None => {
-                        all_known = false;
                         if unknown_markers.insert((borehole.id.clone(), ParameterDisplayState::Missing)) {
                             add_contact_unknown_marker(
                                 input,
@@ -1426,11 +1490,7 @@ fn add_contact_scene(
                             )?;
                         }
                     }
-                    Some(Parameter::Conflicting { candidates }) => {
-                        all_known = false;
-                        for candidate in candidates {
-                            sources.extend(candidate.source_ids.iter().cloned());
-                        }
+                    Some(Parameter::Conflicting { .. }) => {
                         if unknown_markers.insert((borehole.id.clone(), ParameterDisplayState::Conflicting)) {
                             add_contact_unknown_marker(
                                 input,
@@ -1445,25 +1505,53 @@ fn add_contact_scene(
                     }
                 }
             }
-            if all_known {
-                let triangle_id = u32::try_from(triangles.len())
-                    .map_err(|_| "contact triangle index overflowed".to_string())?;
-                let vertices = orient_triangle_z_up(vertices);
-                triangles.push(Triangle::new(
-                    triangle_id,
-                    vertices[0],
-                    vertices[1],
-                    vertices[2],
-                ));
+        }
+
+        let mesh = model_view
+            .contact_meshes
+            .iter()
+            .find(|mesh| mesh.horizon_id == contact.id && mesh.ige_id == contact.ige_id)
+            .ok_or_else(|| {
+                format!(
+                    "GEO model view lacks contact mesh for horizon {} / IGE {}",
+                    contact.id.as_str(),
+                    contact.ige_id.as_str()
+                )
+            })?;
+        let mut triangles = Vec::with_capacity(mesh.facets.len());
+        let mut sources: BTreeSet<SourceId> = contact.source_ids.iter().cloned().collect();
+        if let Some(ige) = records.iges.get(&contact.ige_id) {
+            sources.extend(ige.source_ids.iter().cloned());
+        }
+        let mut pinched_facets = 0usize;
+        for facet in &mesh.facets {
+            let vertices = std::array::from_fn(|index| {
+                let point = facet.vertices_m[index];
+                Vec3::new(point[0], point[1], point[2])
+            });
+            let vertices = orient_triangle_z_up(vertices);
+            let triangle_id = u32::try_from(triangles.len())
+                .map_err(|_| "contact facet index overflowed".to_string())?;
+            triangles.push(Triangle::new(triangle_id, vertices[0], vertices[1], vertices[2]));
+            sources.extend(facet.source_ids.iter().cloned());
+            if facet.pinched_vertices.iter().any(|pinched| *pinched) {
+                pinched_facets = pinched_facets.saturating_add(1);
             }
         }
         if triangles.is_empty() {
             output.status.push(format!(
-                "CONTACT HOLD · horizon {} / IGE {} has no triangle with three KNOWN source elevations.",
+                "GEO CONTACT HOLD · horizon {} / IGE {} has no supported facet in the current Core mesh view.",
                 contact.id.as_str(),
                 contact.ige_id.as_str()
             ));
             continue;
+        }
+        if pinched_facets > 0 {
+            output.status.push(format!(
+                "GEO CONTACT SURFACE · horizon {} / IGE {} retains {pinched_facets} facets with Core pinch flags; coincident surfaces are not extruded into a solid.",
+                contact.id.as_str(),
+                contact.ige_id.as_str()
+            ));
         }
         let legend = legend_entry(records, &contact.ige_id)?;
         add_scene_object(
@@ -1475,7 +1563,11 @@ fn add_contact_scene(
                 horizon_id: contact.id.clone(),
                 ige_id: contact.ige_id.clone(),
             },
-            format!("Source-vertex contact {} · {}", contact.id.as_str(), legend.ige_name),
+            format!(
+                "Supported GEO contact facets {} · {}",
+                contact.id.as_str(),
+                legend.ige_name
+            ),
             triangles,
             legend.color,
             sources,
@@ -1484,7 +1576,8 @@ fn add_contact_scene(
         )?;
     }
     output.status.push(
-        "Known contact triangles require all three source elevations; missing/conflicting faces stay absent and typed.".into(),
+        "GEO contact geometry uses supported Core facet DTOs only; no volume extrusion, guessed closure, or water surface is rendered."
+            .into(),
     );
     Ok(())
 }
@@ -3126,6 +3219,7 @@ fn draw_polygon(
 
 fn hold_layer(camera: &Camera2D, title: &str, footer: &str) -> AnalysisCanvasLayer {
     AnalysisCanvasLayer {
+        rasters: Vec::new(),
         triangles: Vec::new(),
         segments: Vec::new(),
         labels: vec![
@@ -3338,4 +3432,179 @@ fn placement_contains(
     Ok(geometry.elements.first().is_some_and(|element| {
         point_in_polygon(point[0], point[1], &element.corners_xy_m)
     }))
+}
+
+#[cfg(test)]
+mod geo_scene_volume_regression_tests {
+    use super::*;
+
+    fn resolve_survey(state: &GeoState) -> ResolvedGeoSnapshot {
+        let scenario_id = geo_core::GroundScenarioId::new(
+            geo_core::SYNTHETIC_SURVEY_SCENARIO_ID,
+        ).unwrap();
+        let snapshot = geo_core::make_geo_snapshot(
+            state,
+            geo_core::GeoSnapshotId::new("geo-render-volume-regression").unwrap(),
+            &geo_core::GeoSnapshotSelection {
+                model_id: GroundModelId::new(geo_core::SYNTHETIC_SURVEY_MODEL_ID).unwrap(),
+                scenario_id: Some(scenario_id.clone()),
+            },
+            state.head_revision.clone().unwrap(),
+        ).unwrap();
+        geo_core::resolve_geo_scenario(
+            &snapshot,
+            &snapshot.records.scenarios[&scenario_id],
+        ).unwrap()
+    }
+
+    fn render_survey(
+        state: &GeoState,
+        resolved: &ResolvedGeoSnapshot,
+        show_terrain: bool,
+    ) -> GeoFoundationRenderScene {
+        let options = GeoRenderOptions {
+            view: GeoViewMode::Ground3D,
+            show_terrain,
+            show_boreholes: false,
+            show_water: false,
+            show_unknown_zones: false,
+            show_foundations: false,
+            ..GeoRenderOptions::default()
+        };
+        scene(&GeoFoundationRenderInput {
+            state,
+            resolved,
+            snapshot_is_stored: false,
+            layout: None,
+            ground_map: None,
+            foundation_snapshot: None,
+            options: &options,
+            selection: None,
+        }).unwrap()
+    }
+
+    fn vertex_key(point: Vec3) -> [u64; 3] {
+        [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()]
+    }
+
+    fn assert_closed_prism(mesh: &Mesh) {
+        assert_eq!(mesh.triangles().len(), 8);
+        let mut vertices = BTreeSet::new();
+        let mut edges = BTreeMap::<_, usize>::new();
+        for triangle in mesh.triangles() {
+            for point in triangle.vertices {
+                vertices.insert(vertex_key(point));
+            }
+            for index in 0..3 {
+                let mut edge = [
+                    vertex_key(triangle.vertices[index]),
+                    vertex_key(triangle.vertices[(index + 1) % 3]),
+                ];
+                assert_ne!(edge[0], edge[1]);
+                edge.sort();
+                *edges.entry(edge).or_default() += 1;
+            }
+        }
+        assert_eq!(vertices.len(), 6);
+        assert_eq!(edges.len(), 12);
+        assert!(edges.values().all(|count| *count == 2), "closed prism edges have two incident faces");
+    }
+
+    #[test]
+    fn known_four_well_layers_keep_closed_sources_and_skip_pinched_solids() {
+        let state = geo_core::synthetic_survey_state().unwrap();
+        let resolved = resolve_survey(&state);
+        let source_before = serde_json::to_vec(&state).unwrap();
+        let snapshot_before = serde_json::to_vec(&resolved).unwrap();
+        assert_eq!(resolved.query(&GeoQuery::LayerVolumes).unwrap().status, QueryStatus::Known);
+        let view = geo_core::build_geo_model_view(&resolved).unwrap();
+        assert_eq!(view.terrain_facets.len(), 2);
+        assert!(view.contact_meshes.iter().any(|mesh| {
+            mesh.ige_id.as_str() == "IGE-GEO003-LOAM"
+                && mesh.facets.iter().any(|facet| facet.pinched_vertices.iter().any(|pinched| *pinched))
+        }));
+
+        let rendered = render_survey(&state, &resolved, true);
+        let without_terrain = render_survey(&state, &resolved, false);
+        let mut layers = BTreeSet::new();
+        let mut terrain_count = 0;
+        for (id, pick) in &rendered.picks {
+            match pick {
+                GeoPick::LayerVolume { triangle_id, horizon_id, ige_id, .. } => {
+                    layers.insert((triangle_id.as_str(), horizon_id.as_str(), ige_id.as_str()));
+                    let object = rendered.scene.get(*id).unwrap();
+                    assert_closed_prism(&object.mesh);
+                    assert_eq!(without_terrain.picks.get(id), Some(pick));
+                    assert_eq!(without_terrain.scene.get(*id).unwrap().mesh.triangles(), object.mesh.triangles());
+                    assert_eq!(rendered.object_sources[id], without_terrain.object_sources[id]);
+                    assert!(rendered.object_sources[id].source_ids.contains(
+                        &SourceId::new("SRC-GEO003-INTERPRETATION").unwrap()
+                    ));
+                }
+                GeoPick::TerrainTriangle { .. } => terrain_count += 1,
+                other => panic!("Known closed-layer path emitted an unexpected or duplicate surface: {other:?}"),
+            }
+        }
+        assert_eq!(terrain_count, 2);
+        assert_eq!(layers, BTreeSet::from([
+            ("GEO003-ABC", "H-GEO003-1", "IGE-GEO003-FILL"),
+            ("GEO003-ABC", "H-GEO003-3", "IGE-GEO003-SAND"),
+            ("GEO003-ACD", "H-GEO003-1", "IGE-GEO003-FILL"),
+            ("GEO003-ACD", "H-GEO003-3", "IGE-GEO003-SAND"),
+        ]));
+        assert_eq!(without_terrain.picks.len(), layers.len());
+        assert!(rendered.status.iter().any(|message| message.contains("skipped 2 pinched")));
+        assert!(rendered.status.iter().any(|message| message.contains("GEO MODEL VIEW")));
+        assert_eq!(source_before, serde_json::to_vec(&state).unwrap());
+        assert_eq!(snapshot_before, serde_json::to_vec(&resolved).unwrap());
+    }
+
+    #[test]
+    fn unknown_cell_keeps_supported_contact_facets_without_layer_volumes() {
+        let mut state = geo_core::synthetic_survey_state().unwrap();
+        state.records.models.get_mut(
+            &GroundModelId::new(geo_core::SYNTHETIC_SURVEY_MODEL_ID).unwrap()
+        ).unwrap().unknown_zones.push(geo_core::UnknownZone {
+            polygon_xy_m: vec![[14.0, 1.0], [15.0, 1.0], [15.0, 2.0], [14.0, 2.0]],
+            reason: "synthetic render regression gap".into(),
+            source_ids: vec![SourceId::new("SRC-GEO003-INTERPRETATION").unwrap()],
+        });
+        let resolved = resolve_survey(&state);
+        let source_before = serde_json::to_vec(&state).unwrap();
+        let snapshot_before = serde_json::to_vec(&resolved).unwrap();
+        assert_eq!(resolved.query(&GeoQuery::LayerVolumes).unwrap().status, QueryStatus::Unknown);
+        let view = geo_core::build_geo_model_view(&resolved).unwrap();
+        assert_eq!(view.omitted_cells.len(), 1);
+        assert_eq!(view.omitted_cells[0].triangle_id.as_str(), "GEO003-ABC");
+        let rendered = render_survey(&state, &resolved, true);
+        let mut terrain_count = 0;
+        let mut contact_count = 0;
+        for (id, pick) in &rendered.picks {
+            match pick {
+                GeoPick::TerrainTriangle { triangle_id, .. } => {
+                    terrain_count += 1;
+                    assert_eq!(triangle_id.as_str(), "GEO003-ACD");
+                }
+                GeoPick::Contact { horizon_id, ige_id, .. } => {
+                    contact_count += 1;
+                    let mesh = view.contact_meshes.iter().find(|mesh| {
+                        &mesh.horizon_id == horizon_id && &mesh.ige_id == ige_id
+                    }).unwrap();
+                    assert_eq!(mesh.facets.len(), 1);
+                    assert_eq!(mesh.facets[0].triangle_id.as_str(), "GEO003-ACD");
+                    let object = rendered.scene.get(*id).unwrap();
+                    assert_eq!(object.mesh.triangles().len(), 1);
+                    let expected = mesh.facets[0].vertices_m.map(|p| Vec3::new(p[0], p[1], p[2]));
+                    assert!(object.mesh.triangles()[0].vertices.iter().all(|point| expected.contains(point)));
+                }
+                other => panic!("Unknown closure emitted unsupported geometry: {other:?}"),
+            }
+        }
+        assert_eq!(terrain_count, 1);
+        assert_eq!(contact_count, 3);
+        assert!(rendered.status.iter().any(|message| message.contains("LAYER VOLUME HOLD")));
+        assert!(rendered.status.iter().any(|message| message.contains("GEO CELL HOLD") && message.contains("GEO003-ABC")));
+        assert_eq!(source_before, serde_json::to_vec(&state).unwrap());
+        assert_eq!(snapshot_before, serde_json::to_vec(&resolved).unwrap());
+    }
 }

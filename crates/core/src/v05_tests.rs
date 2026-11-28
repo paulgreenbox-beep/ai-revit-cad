@@ -446,6 +446,7 @@ fn v05_bim_view_reference_is_durable_and_manual_geometry_survives() {
                 element_ids: vec![wall_id],
                 elevation_m: Some(0.),
                 coordinate_system: DraftCoordinateSystem::Xy,
+                model_view: None,
             },
         })],
     );

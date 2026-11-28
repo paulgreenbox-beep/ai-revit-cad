@@ -1,5 +1,10 @@
 //! Makepad adapter for camera-relative screen segments. No document authority here.
 use drafting_core::Point2;
+use makepad_widgets::makepad_draw::text::{
+    font::{Font, FontId},
+    font_face::FontFace,
+    geom::Point,
+};
 use makepad_widgets::*;
 use makepad_widgets::makepad_draw::shader::draw_text::TextOverflow;
 use std::collections::VecDeque;
@@ -42,6 +47,12 @@ script_mod! {
         }
     }
 
+    mod.draw.DrawPaperRaster = mod.std.set_type_default() do #(DrawPaperRaster::script_shader(vm)){
+        ..mod.draw.DrawQuad
+        bitmap: texture_2d(float)
+        pixel: fn() { return self.bitmap.sample(self.pos) }
+    }
+
     mod.widgets.DraftingCanvasBase = #(DraftingCanvas::register_widget(vm))
     mod.widgets.DraftingCanvas = set_type_default() do mod.widgets.DraftingCanvasBase{
         width: Fill
@@ -51,7 +62,29 @@ script_mod! {
         draw_overlay: mod.draw.DrawDraftSegment{}
         draw_analysis: mod.draw.DrawDraftSegment{}
         draw_analysis_triangle: mod.draw.DrawAnalysisTriangle{}
+        draw_paper_raster: mod.draw.DrawPaperRaster{}
         draw_analysis_text: mod.draw.DrawText{color: #xe8eef5 draw_depth: 2.0 text_style: theme.font_regular{font_size: 10.5}}
+        draw_paper_text: mod.draw.DrawRotatedText{
+            draw_depth: 2.0
+            // Preserve the whole rotated quad for the inherited pixel clip.
+            vertex: fn() {
+                let p = mix(self.rect_pos, self.rect_pos + self.rect_size, self.geom.pos)
+                let local = p - self.rotation_origin
+                let cs = cos(self.rotation)
+                let sn = sin(self.rotation)
+                self.pos = self.geom.pos
+                self.t = mix(self.t_min, self.t_max, self.geom.pos.xy)
+                self.rotated_pos = self.rotation_origin + vec2(
+                    local.x * cs - local.y * sn,
+                    local.x * sn + local.y * cs
+                )
+                let shifted = self.rotated_pos + self.draw_list.view_shift
+                self.world = self.draw_list.view_transform * vec4(
+                    shifted.x, shifted.y, self.glyph_depth + self.draw_call.zbias, 1.0
+                )
+                self.vertex_pos = self.draw_pass.camera_projection * (self.draw_pass.camera_view * self.world)
+            }
+        }
     }
 }
 
@@ -80,7 +113,15 @@ pub struct ScreenSegment {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenTriangle { pub vertices: [Point2;3], pub color: [f32;4] }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+
+#[derive(Clone, Debug)]
+pub struct ScreenRaster {
+    pub rect: Rect,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Arc<[u32]>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ScreenLabelPlacement {
     #[default]
     Absolute,
@@ -88,6 +129,12 @@ pub enum ScreenLabelPlacement {
     Legend,
     Footer,
     Callout,
+    Paper {
+        em_px: f64,
+        clockwise_radians: f64,
+        clip_min: Point2,
+        clip_max: Point2,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenLabel {
@@ -99,13 +146,14 @@ pub struct ScreenLabel {
 /// Retained analysis decorations; these never become persistent DraftEntity objects.
 #[derive(Clone, Debug, Default)]
 pub struct AnalysisCanvasLayer {
+    pub rasters: Vec<ScreenRaster>,
     pub triangles: Vec<ScreenTriangle>,
     pub segments: Vec<ScreenSegment>,
     pub labels: Vec<ScreenLabel>,
 }
 
 fn analysis_layers_match(left:&Arc<AnalysisCanvasLayer>,right:&Arc<AnalysisCanvasLayer>)->bool {
-    Arc::ptr_eq(left,right) || (left.triangles.is_empty()&&left.segments.is_empty()&&left.labels.is_empty()&&right.triangles.is_empty()&&right.segments.is_empty()&&right.labels.is_empty())
+    Arc::ptr_eq(left,right) || (left.rasters.is_empty()&&right.rasters.is_empty()&&left.triangles.is_empty()&&left.segments.is_empty()&&left.labels.is_empty()&&right.triangles.is_empty()&&right.segments.is_empty()&&right.labels.is_empty())
 }
 
 const ANNOTATION_INSET: f64 = 12.0;
@@ -162,7 +210,12 @@ fn draw_analysis_labels(
         draw.color = vec4(label.color[0], label.color[1], label.color[2], label.color[3]);
         draw.draw_abs(cx, canvas.pos + dvec2(label.position.x, label.position.y), &label.text);
     }
-    if !labels.iter().any(|l| l.placement != ScreenLabelPlacement::Absolute) {
+    let annotations = || labels.iter().filter(|label| matches!(
+        label.placement,
+        ScreenLabelPlacement::Hud | ScreenLabelPlacement::Legend
+            | ScreenLabelPlacement::Footer | ScreenLabelPlacement::Callout
+    ));
+    if annotations().next().is_none() {
         return;
     }
     let safe = Rect {
@@ -191,7 +244,7 @@ fn draw_analysis_labels(
     let mut occupied = vec![notice_rect];
     let mut prepared = Vec::new();
     let mut overflow = false;
-    for label in labels.iter().filter(|l| l.placement != ScreenLabelPlacement::Absolute) {
+    for label in annotations() {
         if !label.position.is_finite() || label.text.is_empty() { continue; }
         let width = if label.placement == ScreenLabelPlacement::Callout {
             safe.size.x.min(300.0)
@@ -257,6 +310,93 @@ fn draw_analysis_labels(
     draw.text_overflow = old_overflow;
 }
 
+fn draw_paper_labels(
+    draw: &mut DrawRotatedText,
+    fonts: &mut Option<Vec<Font>>,
+    cx: &mut Cx2d,
+    canvas: Rect,
+    labels: &[ScreenLabel],
+) {
+    for label in labels {
+        let ScreenLabelPlacement::Paper { em_px, clockwise_radians, clip_min, clip_max } =
+            label.placement
+        else {
+            continue;
+        };
+        let fonts = fonts.get_or_insert_with(|| {
+            let rasterizer = cx.fonts.borrow().rasterizer().clone();
+            crate::drawing_sheets_render::PAPER_FONTS.iter().map(|(_, sha256, bytes)| {
+                let data = SharedBytes::from_vec(bytes.to_vec());
+                let face = FontFace::from_data_and_index(data, 0).expect("bundled paper font parses");
+                Font::new(FontId::from(*sha256), rasterizer.clone(), face, 0.0, 0.0)
+            }).collect()
+        });
+        let clip = Rect {
+            pos: canvas.pos + dvec2(clip_min.x, clip_min.y),
+            size: dvec2(clip_max.x - clip_min.x, clip_max.y - clip_min.y),
+        };
+        let anchor = canvas.pos + dvec2(label.position.x, label.position.y);
+        let rotation_origin = Point::new(anchor.x as f32, anchor.y as f32);
+        let em = em_px as f32;
+        // Use a few bounded atlas sizes so changing the paper zoom or printing
+        // large letters does not reserve an arbitrarily large glyph image.
+        let dpx = (em_px * cx.current_dpi_factor()).clamp(16.0, 128.0);
+        let raster_em = 2.0_f64.powf(dpx.log2().ceil()) as f32;
+        let angle = clockwise_radians as f32;
+        let (sin, cos) = clockwise_radians.sin_cos();
+        draw.draw_super.color = vec4(label.color[0], label.color[1], label.color[2], label.color[3]);
+        cx.push_clip_rect(clip);
+        draw.begin_glyph_batch(cx);
+        // Match the PDF face order and accumulate in pixels because each face
+        // can have different units per em. Blank glyphs still advance the pen.
+        let mut pen_px = 0.0;
+        for ch in label.text.chars() {
+            let Some((font, glyph_id, advance, unit_px, bounds)) = fonts.iter().find_map(|font| {
+                font.with_ttf_parser_face(|face| {
+                    let glyph = face.glyph_index(ch)?;
+                    if glyph.0 == 0 {
+                        return None;
+                    }
+                    let advance = face.glyph_hor_advance(glyph)?;
+                    let unit_px = em_px / f64::from(face.units_per_em());
+                    Some((font, glyph.0, advance, unit_px, face.glyph_bounding_box(glyph)))
+                })
+            }) else { continue };
+            let glyph_x = pen_px;
+            pen_px += f64::from(advance) * unit_px;
+            let Some(bounds) = bounds else { continue };
+            let x_min = glyph_x + f64::from(bounds.x_min) * unit_px;
+            let x_max = glyph_x + f64::from(bounds.x_max) * unit_px;
+            let y_min = -f64::from(bounds.y_max) * unit_px;
+            let y_max = -f64::from(bounds.y_min) * unit_px;
+            let center_local_x = (x_min + x_max) * 0.5;
+            let center_local_y = (y_min + y_max) * 0.5;
+            let center_x = label.position.x + center_local_x * cos - center_local_y * sin;
+            let center_y = label.position.y + center_local_x * sin + center_local_y * cos;
+            // Keep a small allowance for the rasterizer's edge coverage.
+            let half_width = ((x_max - x_min) * cos.abs() + (y_max - y_min) * sin.abs()) * 0.5 + 2.0;
+            let half_height = ((x_max - x_min) * sin.abs() + (y_max - y_min) * cos.abs()) * 0.5 + 2.0;
+            if center_x + half_width < clip_min.x || center_x - half_width > clip_max.x
+                || center_y + half_height < clip_min.y || center_y - half_height > clip_max.y
+            {
+                continue;
+            }
+            let Some(glyph) = font.rasterize_glyph(glyph_id, raster_em) else { continue };
+            draw.draw_glyph_at(
+                cx,
+                Point::new((anchor.x + glyph_x) as f32, rotation_origin.y),
+                rotation_origin,
+                em,
+                glyph,
+                angle,
+                1.0,
+            );
+        }
+        draw.end_glyph_batch(cx);
+        cx.pop_clip_rect();
+    }
+}
+
 #[cfg(test)]
 mod annotation_layout_tests {
     use super::*;
@@ -294,6 +434,12 @@ pub struct DrawAnalysisTriangle {
     #[live] tri_b: Vec2f,
     #[live] tri_c: Vec2f,
     #[live] fill_color: Vec4f,
+}
+
+#[derive(Script, ScriptHook)]
+#[repr(C)]
+pub struct DrawPaperRaster {
+    #[deref] draw_super: DrawQuad,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -678,7 +824,13 @@ pub struct DraftingCanvas {
     #[live]
     draw_analysis_triangle: DrawAnalysisTriangle,
     #[live]
+    draw_paper_raster: DrawPaperRaster,
+    #[live]
     draw_analysis_text: DrawText,
+    #[live]
+    draw_paper_text: DrawRotatedText,
+    #[rust]
+    paper_fonts: Option<Vec<Font>>,
     #[rust]
     area: Area,
     #[rust]
@@ -689,6 +841,8 @@ pub struct DraftingCanvas {
     analysis_draw_list: Option<DrawList2d>,
     #[rust]
     analysis_draw_cache: Option<(Arc<AnalysisCanvasLayer>, Rect, f64)>,
+    #[rust]
+    paper_raster_textures: Vec<(Arc<[u32]>,Texture)>,
     #[rust]
     model_draw_cache: Option<ModelDrawCache>,
     #[rust]
@@ -869,6 +1023,23 @@ impl Widget for DraftingCanvas {
         {
             let draw_list = self.analysis_draw_list.as_mut().unwrap();
             if !draw_list.begin_maybe(cx,analysis_needs_redraw).is_not_redrawing() {
+                self.paper_raster_textures.retain(|(pixels,_)| self.frame.analysis.rasters.iter()
+                    .any(|raster| Arc::ptr_eq(pixels,&raster.pixels)));
+                for raster in &self.frame.analysis.rasters {
+                    let texture = match self.paper_raster_textures.iter().find(|(pixels,_)| Arc::ptr_eq(pixels,&raster.pixels)) {
+                        Some((_,texture)) => texture,
+                        None => {
+                            let texture = Texture::new_with_format(cx, TextureFormat::VecBGRAu8_32 {
+                                width: raster.width, height: raster.height,
+                                data: Some(raster.pixels.to_vec()), updated: TextureUpdated::Full,
+                            });
+                            self.paper_raster_textures.push((Arc::clone(&raster.pixels),texture));
+                            &self.paper_raster_textures.last().unwrap().1
+                        }
+                    };
+                    self.draw_paper_raster.draw_vars.set_texture(0,texture);
+                    self.draw_paper_raster.draw_abs(cx,Rect{pos:rect.pos+raster.rect.pos,size:raster.rect.size});
+                }
                 for triangle in &self.frame.analysis.triangles {
                     let min_x=triangle.vertices.iter().map(|p|p.x).fold(f64::INFINITY,f64::min);
                     let min_y=triangle.vertices.iter().map(|p|p.y).fold(f64::INFINITY,f64::min);
@@ -894,6 +1065,15 @@ impl Widget for DraftingCanvas {
                 analysis_batch_redrawn=true;
             }
         }
+        // A font-service redraw refreshes the atlas entries even when the
+        // vector layer is still valid and its draw list can be retained.
+        draw_paper_labels(
+            &mut self.draw_paper_text,
+            &mut self.paper_fonts,
+            cx,
+            rect,
+            &self.frame.analysis.labels,
+        );
 
         let model_needs_redraw = resized
             || !model_cache_matches(

@@ -45,6 +45,14 @@ pub(super) mod decimal_id {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProjectObjectRef {
+    SolidFeature { feature_id: SolidFeatureId },
+    LinearDimension { dimension_id: LinearDimensionId },
+    Joint { joint_id: JointId },
+    Sheet { sheet_id: SheetId },
+    SheetViewport { viewport_id: SheetViewportId },
+    SavedView { saved_view_id: SavedViewId },
+    SheetTemplate { template_id: SheetTemplateId },
+    PaperAnnotation { annotation_id: PaperAnnotationId },
     GeoState,
     GeoModel { model_id: String },
     GeoSnapshot { snapshot_id: geo_core::GeoSnapshotId },
@@ -101,6 +109,10 @@ pub struct DraftSourceReference {
     pub elevation_m: Option<f64>,
     #[serde(default)]
     pub coordinate_system: DraftCoordinateSystem,
+    /// Durable typed model-view selection. The current source is resolved by
+    /// an external projection adapter; no second model is stored in this view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelViewSpec>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -834,6 +846,10 @@ impl DraftingDomain {
     }
 }
 fn validate_source_value(source: &DraftSourceReference) -> Result<(), CoreError> {
+    if let Some(spec) = &source.model_view {
+        validate_model_view(spec)?;
+        return Err(draft_error("saved model views are unavailable until native feature negotiation is implemented"));
+    }
     if source.element_ids.len() > 20_000
         || source.element_ids.iter().any(|id| id.get() == 0)
         || source
@@ -1518,9 +1534,15 @@ pub(super) fn qualified_affected(
     foundation_structural: &FoundationStructuralDelta,
     configurator: &StructuralConfiguratorDelta,
     geo: &GeoFoundationDelta,
+    sheets: &SheetDelta,
+    joints: &JointDelta,
+    cad_model: &CadModelDelta,
 ) -> Vec<ProjectObjectRef> {
     ids.iter()
         .map(|id| ProjectObjectRef::Bim { element_id: *id })
+        .chain(joints.created.iter().chain(&joints.updated).chain(&joints.removed).map(|id| ProjectObjectRef::Joint { joint_id: *id }))
+        .chain(cad_model.affected_objects.iter().cloned())
+        .chain(sheets.affected_objects.iter().cloned())
         .chain(geo.state_changed.then_some(ProjectObjectRef::GeoState))
         .chain(geo.affected_models.iter().map(|id| ProjectObjectRef::GeoModel { model_id: id.clone() }))
         .chain(geo.affected_geo_snapshots.iter().map(|id| ProjectObjectRef::GeoSnapshot { snapshot_id: id.clone() }))
@@ -1760,6 +1782,10 @@ impl Document {
         source: &DraftSourceReference,
         require_existing: bool,
     ) -> Result<(), CoreError> {
+        if let Some(spec) = &source.model_view {
+            validate_model_view(spec)?;
+            return Err(draft_error("saved model views are unavailable until native feature negotiation is implemented"));
+        }
         if source.element_ids.len() > 20_000
             || source.element_ids.iter().any(|id| id.get() == 0)
             || source

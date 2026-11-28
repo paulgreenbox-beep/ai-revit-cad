@@ -1,0 +1,49 @@
+{
+  "purpose": "Gate 2.3 archived solver-result capture for partial-scope/common-group integration",
+  "source": {
+    "path": "gate23-component-common-group.json",
+    "sha256": "736b6ce05601e53c3d85140fbfa762deb9b67e8e5ca1a85aedcd53fa5e554383",
+    "json_pointers": {
+      "source": "/source",
+      "plan": "/plan",
+      "request": "/request",
+      "structural_model": "/structural_model",
+      "structural_result": "/structural_result",
+      "legacy": "/legacy",
+      "source_fingerprint": "/source_fingerprint",
+      "case": "/case",
+      "exact_serialized_match": "/exact_serialized_match"
+    },
+    "path_scope": "Original synthetic run, archived outside the source distribution"
+  },
+  "extraction": {
+    "method": "System.Text.Json.JsonDocument.Parse + JsonElement.GetRawText",
+    "fields": [
+      "source",
+      "plan",
+      "request",
+      "structural_model",
+      "structural_result",
+      "legacy",
+      "source_fingerprint",
+      "case",
+      "exact_serialized_match"
+    ],
+    "numeric_payloads": "Nested field text was embedded directly; no numeric parse/re-serialization."
+  },
+  "fixture": {
+    "path": "crates/engineering_adapters/tests/fixtures/reaction_partial_capture.json",
+    "sha256": "16b40ba138d5453c9d5157bdf334ccf03a7c24b425db3ef7db1b62378a90437b",
+    "root": "Selective copy of named root fields from the archived capture."
+  },
+  "observations": {
+    "case": "component-common-group",
+    "exact_serialized_match": true,
+    "structural_result": "Copied from the existing archived result; extraction did not invoke or modify a solver.",
+    "source_has_actual_producer_declaration": false
+  },
+  "limits": [
+    "The archived source object contains no actual producer declaration. Any test producer identity must be explicitly synthetic, not attributed to this archive.",
+    "This fixture preserves archived test evidence; it is not a new solver run or engineering acceptance."
+  ]
+}

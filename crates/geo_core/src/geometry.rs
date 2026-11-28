@@ -10,7 +10,7 @@ use crate::{
     MAX_ABS_COORDINATE_M, MAX_CONTACTS, MAX_MODEL_SPAN_M,
     MAX_MODEL_WELLS, MAX_RECORDS, MAX_SECTION_POINTS, MAX_TRIANGLES, MissingBoreholeCrsPolicy,
     Parameter, ParameterUnit, QueriedLayer, QueryStatus, ResolvedGeoSnapshot, SourceId,
-    SourceOrigin, UnknownZone, ValueClass,
+    SourceOrigin, TriangleId, UnknownZone, ValueClass,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -476,7 +476,7 @@ fn result(status: QueryStatus, reason: impl Into<String>, source_ids: Vec<Source
     }
 }
 
-fn model_for_query(resolved: &ResolvedGeoSnapshot) -> Result<(&GeoRecords, &GroundModel), GeoError> {
+pub(crate) fn model_for_query(resolved: &ResolvedGeoSnapshot) -> Result<(&GeoRecords, &GroundModel), GeoError> {
     let snapshot = &resolved.snapshot;
     crate::validate_snapshot_binding(snapshot)?;
     let model = snapshot.records.models.get(&snapshot.selection.model_id).ok_or_else(||
@@ -855,6 +855,45 @@ pub fn query_columns(resolved: &ResolvedGeoSnapshot, xy_m: &[[f64; 2]])
             &mut measured_cache)?);
     }
     Ok(answers)
+}
+
+/// Exact cell vertices for a conservative presentation mesh. A cell touching
+/// an explicit unknown zone is withheld in full, even when none of its three
+/// vertices lies in that zone. This does not triangulate or clip new cells.
+pub(crate) fn mesh_cell_columns(resolved: &ResolvedGeoSnapshot)
+    -> Result<Vec<(TriangleId, [GeoQueryResult; 3])>, GeoError>
+{
+    let (records, model) = model_for_query(resolved)?;
+    let reference_issue = numeric_reference_issue(records, model);
+    let mut cache = BTreeMap::new();
+    let mut cells = Vec::with_capacity(model.triangles.len());
+    for triangle in &model.triangles {
+        let points = triangle_points(records, triangle)?;
+        let issue = reference_issue.clone().or_else(|| {
+            let zones: Vec<_> = model.unknown_zones.iter()
+                .filter(|zone| unknown_zone_intersects_cell(zone, &points)).collect();
+            if zones.is_empty() { return None; }
+            let mut answer = result(QueryStatus::Unknown, "", Vec::new());
+            for zone in zones {
+                answer.reasons.push(format!("MESH_CELL_INTERSECTS_UNKNOWN_ZONE: {}", zone.reason));
+                answer.source_ids.extend(zone.source_ids.iter().cloned());
+            }
+            answer.source_ids.sort(); answer.source_ids.dedup();
+            Some(answer)
+        }).or_else(|| measured_cell_issue(records, model, triangle, &mut cache));
+        let columns = if let Some(issue) = issue {
+            std::array::from_fn(|_| issue.clone())
+        } else {
+            let mut columns = Vec::with_capacity(3);
+            for vertex in 0..3 {
+                let mut weights = [0.0; 3]; weights[vertex] = 1.0;
+                columns.push(column_on_triangle(records, model, triangle, weights, points[vertex])?);
+            }
+            columns.try_into().expect("three declared triangle vertices")
+        };
+        cells.push((triangle.id.clone(), columns));
+    }
+    Ok(cells)
 }
 
 /// Sample the supplied XY path at bounded station spacing. The output carries

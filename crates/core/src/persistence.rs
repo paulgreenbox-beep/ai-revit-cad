@@ -1,4 +1,4 @@
-//! Exact native2..7 feature envelopes, including retained authority.
+//! Exact native2..8 feature envelopes, including retained authority.
 use crate::*;
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -84,7 +84,7 @@ where
 /// object retains only its unique decoded keys until that object closes.
 /// The owning reader's source admission and serde_json's recursion bound stay
 /// in force. Explicit metadata values receive this same lossless-key check.
-fn reject_duplicate_native_object_keys(source: &str) -> Result<(), serde_json::Error> {
+pub(super) fn reject_duplicate_native_object_keys(source: &str) -> Result<(), serde_json::Error> {
     let mut deserializer = serde_json::Deserializer::from_str(source);
     serde::de::DeserializeSeed::deserialize(NativeKeyTree, &mut deserializer)?;
     deserializer.end()
@@ -234,12 +234,15 @@ fn required_features(version: u16, archive: bool) -> Option<Vec<&'static str>> {
     match version {
         NATIVE_FORMAT_VERSION => Some(vec!["typed_drafting_v1"]),
         PLANAR_NATIVE_FORMAT_VERSION => Some(vec!["typed_drafting_v1", "geotech_slope_v1"]),
-        CIRCULAR_NATIVE_FORMAT_VERSION | FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION | STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION | GEO_FOUNDATION_NATIVE_FORMAT_VERSION => {
+        CIRCULAR_NATIVE_FORMAT_VERSION | FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION | STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION | GEO_FOUNDATION_NATIVE_FORMAT_VERSION | SHEETS_NATIVE_FORMAT_VERSION | JOINTS_NATIVE_FORMAT_VERSION | CAD_MODEL_NATIVE_FORMAT_VERSION => {
             let mut features = vec!["typed_drafting_v1", "geotech_slope_v1", "geotech_circular_v1"];
             if archive { features.push("geotech_circular_archive_v1"); }
             if version >= FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION { features.push(FOUNDATION_STRUCTURAL_FEATURE); }
             if version >= STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION { features.push(STRUCTURAL_CONFIGURATOR_FEATURE); }
-            if version == GEO_FOUNDATION_NATIVE_FORMAT_VERSION { features.push(GEO_FOUNDATION_FEATURE); }
+            if version >= GEO_FOUNDATION_NATIVE_FORMAT_VERSION { features.push(GEO_FOUNDATION_FEATURE); }
+            if version >= SHEETS_NATIVE_FORMAT_VERSION { features.push(SHEETS_FEATURE); }
+            if version >= JOINTS_NATIVE_FORMAT_VERSION { features.push(JOINTS_FEATURE); }
+            if version >= CAD_MODEL_NATIVE_FORMAT_VERSION { features.push(CAD_MODEL_FEATURE); }
             Some(features)
         },
         _ => None,
@@ -341,6 +344,10 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
                 || document.has_foundation_structural_history()
                 || document.has_configurator_history()
                 || document.has_geo_foundation_history()
+                || document.has_cad_model_history()
+                || document.has_sheets_history()
+                || document.has_joints_history()
+                || document.has_physical_admission_history()
             {
                 return Err(CoreError::InvalidDocument(
                     "legacy format contains drafting data".into(),
@@ -356,6 +363,9 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
         (NATIVE_FORMAT_ID, FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION) => false,
         (NATIVE_FORMAT_ID, STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION) => false,
         (NATIVE_FORMAT_ID, GEO_FOUNDATION_NATIVE_FORMAT_VERSION) => false,
+        (NATIVE_FORMAT_ID, SHEETS_NATIVE_FORMAT_VERSION) => false,
+        (NATIVE_FORMAT_ID, JOINTS_NATIVE_FORMAT_VERSION) => false,
+        (NATIVE_FORMAT_ID, CAD_MODEL_NATIVE_FORMAT_VERSION) => false,
         (NATIVE_FORMAT_ID, version) => return Err(CoreError::UnsupportedFormatVersion(version)),
         _ => return Err(CoreError::WrongFormat(document.format_id.clone())),
     };
@@ -373,8 +383,17 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
         return Err(CoreError::InvalidDocument("structural/foundation records or retained history require native5 and foundation_structural_v1; downgraded documents are rejected".into()));
     }
     if document.has_configurator_history() && document.format_version < STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION { return Err(CoreError::InvalidDocument("configurator records/retained history require at least native6 and structural_configurator_v1; downgraded documents are rejected".into())); }
-    if document.has_geo_foundation_history() && document.format_version != GEO_FOUNDATION_NATIVE_FORMAT_VERSION {
+    if document.has_geo_foundation_history() && document.format_version < GEO_FOUNDATION_NATIVE_FORMAT_VERSION {
         return Err(CoreError::InvalidDocument("GEO/foundation records or retained history require native7 and geo_foundation_v1; downgraded documents are rejected".into()));
+    }
+    if document.has_cad_model_history() && document.format_version < CAD_MODEL_NATIVE_FORMAT_VERSION {
+        return Err(CoreError::InvalidDocument("CAD model records or retained history require native10 and cad_model_v1".into()));
+    }
+    if document.has_sheets_history() && document.format_version < SHEETS_NATIVE_FORMAT_VERSION {
+        return Err(CoreError::InvalidDocument("drawing sheet records or retained history require native8 and drawing_sheets_v1; downgraded documents are rejected".into()));
+    }
+    if (document.has_joints_history() || document.has_physical_admission_history()) && document.format_version < JOINTS_NATIVE_FORMAT_VERSION {
+        return Err(CoreError::InvalidDocument("joint records or retained history require native9 and km_joint_v1".into()));
     }
     Ok((document, legacy))
 }
@@ -538,6 +557,17 @@ mod tests {
         let error = decode_authority::<RetainedAuthority>(&source).unwrap_err().to_string();
         assert!(error.contains("32 unsupported field(s)"));
         assert!(error.len() < 4096);
+    }
+
+    #[test]
+    fn native8_feature_envelope_extends_native7_without_changing_legacy_contracts() {
+        for archive in [false, true] {
+            let mut expected = required_features(GEO_FOUNDATION_NATIVE_FORMAT_VERSION, archive).unwrap();
+            expected.push(SHEETS_FEATURE);
+            assert_eq!(required_features(SHEETS_NATIVE_FORMAT_VERSION, archive).unwrap(), expected);
+        }
+        assert_eq!(required_features(2, false).unwrap(), ["typed_drafting_v1"]);
+        assert_eq!(required_features(3, false).unwrap(), ["typed_drafting_v1", "geotech_slope_v1"]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::ascii::{RawTag, preflight_ascii};
 use crate::loss::{LossReport, LossSeverity};
+use crate::text::DxfText;
 use crate::units::DxfUnitChoice;
 use drafting_core::{
     DraftStyle, DrawingId, EntityGeometry, ImportBatch, ImportEntity, ImportLayer,
@@ -45,6 +46,10 @@ pub struct ImportPreview {
     pub source: Option<ImportSourceSpec>,
     pub layers: Vec<ImportLayer>,
     pub entities: Vec<ImportEntity>,
+    /// Typed model-space TEXT values. Core has no text payload yet, so each
+    /// imported item also carries a critical not-applied loss.
+    #[serde(default)]
+    pub texts: Vec<DxfText>,
     pub can_apply: bool,
     pub decision_required: bool,
     #[serde(skip)]
@@ -77,8 +82,9 @@ impl ImportPreview {
     }
 }
 
-/// Convert a bounded ASCII DXF into immutable command payloads. This function never
-/// mutates `LabDocument`; the caller wraps the returned fields in one `ImportBatch`.
+/// Convert a bounded DXF text stream into immutable command payloads. This
+/// function never mutates `LabDocument`; the caller wraps returned geometry in
+/// one `ImportBatch`. Simple TEXT remains preview-only until Core models it.
 pub fn import_preview(bytes: &[u8], options: &ImportOptions) -> Result<ImportPreview, String> {
     validate_source_name(&options.source_name)?;
     let explicit_unit = options
@@ -132,6 +138,7 @@ pub fn import_preview(bytes: &[u8], options: &ImportOptions) -> Result<ImportPre
             source: None,
             layers: Vec::new(),
             entities: Vec::new(),
+            texts: Vec::new(),
             can_apply: false,
             decision_required: true,
             accept_critical_losses: options.accept_critical_losses,
@@ -142,11 +149,13 @@ pub fn import_preview(bytes: &[u8], options: &ImportOptions) -> Result<ImportPre
     let mut layers = collect_layers(find_section(&sections, "TABLES"), &mut report)?;
     ensure_layer_zero(&mut layers);
     let mut layer_indices = layer_name_index(&layers)?;
+    let mut texts = Vec::new();
     let mut entities = collect_entities(
         find_section(&sections, "ENTITIES"),
         &mut layers,
         &mut layer_indices,
         unit_resolution.scale_to_m,
+        &mut texts,
         &mut report,
     )?;
     if layers.len() > MAX_IMPORTED_LAYERS {
@@ -154,9 +163,9 @@ pub fn import_preview(bytes: &[u8], options: &ImportOptions) -> Result<ImportPre
             "DXF exceeds the {MAX_IMPORTED_LAYERS} layer import budget"
         ));
     }
-    if entities.len() > MAX_IMPORTED_ENTITIES {
+    if entities.len().saturating_add(texts.len()) > MAX_IMPORTED_ENTITIES {
         return Err(format!(
-            "DXF exceeds the {MAX_IMPORTED_ENTITIES} entity import budget"
+            "DXF exceeds the {MAX_IMPORTED_ENTITIES} combined geometry and TEXT import budget"
         ));
     }
     report.converted_count = entities.len();
@@ -180,6 +189,7 @@ pub fn import_preview(bytes: &[u8], options: &ImportOptions) -> Result<ImportPre
         source: Some(source),
         layers,
         entities,
+        texts,
         can_apply,
         decision_required: false,
         accept_critical_losses: options.accept_critical_losses,
@@ -680,6 +690,7 @@ fn collect_entities(
     layers: &mut Vec<ImportLayer>,
     layer_indices: &mut BTreeMap<String, usize>,
     scale_to_m: f64,
+    texts: &mut Vec<DxfText>,
     report: &mut LossReport,
 ) -> Result<Vec<ImportEntity>, String> {
     let mut output = Vec::new();
@@ -733,7 +744,7 @@ fn collect_entities(
             );
             continue;
         }
-        let Some(allowed) = entity_allowed_codes(&kind) else {
+        let Some(allowed) = entity_allowed_codes(&kind, false) else {
             report.push(
                 "unsupported_entity",
                 LossSeverity::Critical,
@@ -749,6 +760,86 @@ fn collect_entities(
             );
             continue;
         };
+        if kind == "TEXT" {
+            match parse_simple_text(&tags, scale_to_m)? {
+                SimpleTextResult::Unsupported { message, group_code } => {
+                    check_unmapped_tags(&tags, allowed, handle.clone(), report);
+                    report.push(
+                        "unsupported_text_feature",
+                        LossSeverity::Critical,
+                        message,
+                        handle,
+                        group_code,
+                    );
+                    continue;
+                }
+                SimpleTextResult::Supported(text) => {
+                    let text_allowed = entity_allowed_codes(&kind, true)
+                        .ok_or_else(|| "internal TEXT allowlist is missing".to_string())?;
+                    check_unmapped_tags(&tags, text_allowed, text.source_handle.clone(), report);
+                    report_entity_style_losses(
+                        &kind,
+                        &tags,
+                        text.source_handle.clone(),
+                        report,
+                    )?;
+                    let layer_key = text.layer_name.to_lowercase();
+                    if !layer_indices.contains_key(&layer_key) {
+                        if layers.len() >= MAX_IMPORTED_LAYERS {
+                            return Err(format!(
+                                "DXF exceeds the {MAX_IMPORTED_LAYERS} layer import budget"
+                            ));
+                        }
+                        report.push(
+                            "missing_layer_record",
+                            LossSeverity::Warning,
+                            format!(
+                                "TEXT refers to absent layer {:?}; a default layer record was synthesized",
+                                text.layer_name
+                            ),
+                            text.source_handle.clone(),
+                            Some(8),
+                        );
+                        layer_indices.insert(layer_key, layers.len());
+                        layers.push(ImportLayer {
+                            name: text.layer_name.clone(),
+                            visible: true,
+                            locked: false,
+                            style: DraftStyle::default(),
+                        });
+                    }
+                    if !text.style_name.eq_ignore_ascii_case("STANDARD") {
+                        report.push(
+                            "text_style_not_rendered",
+                            LossSeverity::Critical,
+                            format!(
+                                "TEXT style {:?} is not resolved or rendered by this adapter",
+                                text.style_name
+                            ),
+                            text.source_handle.clone(),
+                            Some(7),
+                        );
+                    } else {
+                        report.push(
+                            "text_font_rendering_unverified",
+                            LossSeverity::Warning,
+                            "STANDARD text style glyph coverage and rendered appearance were not verified",
+                            text.source_handle.clone(),
+                            Some(7),
+                        );
+                    }
+                    report.push(
+                        "text_not_applied_to_core_batch",
+                        LossSeverity::Critical,
+                        "TEXT is available in the typed interop preview but Drafting Core has no text entity payload",
+                        text.source_handle.clone(),
+                        Some(1),
+                    );
+                    texts.push(text);
+                    continue;
+                }
+            }
+        }
         check_unmapped_tags(&tags, allowed, handle.clone(), report);
         if has_non_planar_coordinates(&kind, &tags)? {
             report.push(
@@ -849,7 +940,7 @@ fn collect_entities(
     Ok(output)
 }
 
-fn entity_allowed_codes(kind: &str) -> Option<&'static [i32]> {
+fn entity_allowed_codes(kind: &str, validated_text_payload: bool) -> Option<&'static [i32]> {
     const COMMON: &[i32] = &[5, 8, 60, 62, 67, 100, 330, 370, 410, 420];
     const LINE: &[i32] = &[
         5, 8, 10, 11, 20, 21, 30, 31, 60, 62, 67, 100, 210, 220, 230, 330, 370, 410, 420,
@@ -860,6 +951,14 @@ fn entity_allowed_codes(kind: &str) -> Option<&'static [i32]> {
     const ARC: &[i32] = &[
         5, 8, 10, 20, 30, 39, 40, 50, 51, 60, 62, 67, 100, 210, 220, 230, 330, 370, 410, 420,
     ];
+    const TEXT: &[i32] = &[
+        5, 7, 8, 10, 11, 20, 21, 30, 31, 39, 40, 41, 50, 51, 60, 62, 67, 71, 72, 73, 100,
+        210, 220, 230, 330, 370, 410, 420,
+    ];
+    const TEXT_WITH_VALIDATED_CONTENT: &[i32] = &[
+        1, 5, 7, 8, 10, 11, 20, 21, 30, 31, 39, 40, 41, 50, 51, 60, 62, 67, 71, 72, 73, 100,
+        210, 220, 230, 330, 370, 410, 420,
+    ];
     const LWPOLYLINE: &[i32] = &[
         5, 8, 10, 20, 38, 40, 41, 42, 43, 60, 62, 67, 70, 90, 100, 210, 220, 230, 330, 370, 410,
         420,
@@ -869,9 +968,125 @@ fn entity_allowed_codes(kind: &str) -> Option<&'static [i32]> {
         "LINE" => Some(LINE),
         "CIRCLE" => Some(CIRCLE),
         "ARC" => Some(ARC),
+        "TEXT" if validated_text_payload => Some(TEXT_WITH_VALIDATED_CONTENT),
+        "TEXT" => Some(TEXT),
         "LWPOLYLINE" => Some(LWPOLYLINE),
         _ => None,
     }
+}
+
+enum SimpleTextResult {
+    Supported(DxfText),
+    Unsupported {
+        message: String,
+        group_code: Option<i32>,
+    },
+}
+
+fn parse_simple_text(
+    tags: &[cadcraft_dxf::Tag],
+    scale_to_m: f64,
+) -> Result<SimpleTextResult, String> {
+    for (code, message) in [
+        (71, "TEXT generation flags are not supported"),
+        (72, "TEXT horizontal justification other than left is not supported"),
+        (73, "TEXT vertical justification other than baseline is not supported"),
+    ] {
+        if single_i64(tags, code)?.unwrap_or(0) != 0 {
+            return Ok(SimpleTextResult::Unsupported {
+                message: message.into(),
+                group_code: Some(code),
+            });
+        }
+    }
+    if single_f64(tags, 41)?.is_some_and(|width| (width - 1.0).abs() > f64::EPSILON) {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT width factor other than 1 is not supported".into(),
+            group_code: Some(41),
+        });
+    }
+    if single_f64(tags, 51)?.is_some_and(|angle| angle.abs() > PLANAR_TOLERANCE) {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT oblique angle is not supported".into(),
+            group_code: Some(51),
+        });
+    }
+    if single_f64(tags, 39)?.is_some_and(|thickness| thickness.abs() > PLANAR_TOLERANCE) {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT thickness is not supported".into(),
+            group_code: Some(39),
+        });
+    }
+    if has_entity_visibility_flag(tags)? {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "invisible TEXT cannot be shown by this preview".into(),
+            group_code: Some(60),
+        });
+    }
+    let aci = single_i64(tags, 62)?;
+    if aci.is_some_and(|value| value != 256) || single_i64(tags, 420)?.is_some() {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT must inherit its layer color; entity color overrides are not represented by the interop text payload".into(),
+            group_code: Some(if single_i64(tags, 420)?.is_some() { 420 } else { 62 }),
+        });
+    }
+    let z = single_f64(tags, 30)?.unwrap_or(0.0);
+    if z.abs() > PLANAR_TOLERANCE {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT insertion point is outside the XY plane".into(),
+            group_code: Some(30),
+        });
+    }
+    let normal = [
+        single_f64(tags, 210)?.unwrap_or(0.0),
+        single_f64(tags, 220)?.unwrap_or(0.0),
+        single_f64(tags, 230)?.unwrap_or(1.0),
+    ];
+    if normal[0].abs() > PLANAR_TOLERANCE
+        || normal[1].abs() > PLANAR_TOLERANCE
+        || (normal[2] - 1.0).abs() > PLANAR_TOLERANCE
+    {
+        return Ok(SimpleTextResult::Unsupported {
+            message: "TEXT extrusion direction is not the default XY plane".into(),
+            group_code: Some(210),
+        });
+    }
+
+    let text = single_str(tags, 1)?
+        .ok_or_else(|| "TEXT entity is missing its group 1 string".to_string())?;
+    let height = single_f64(tags, 40)?
+        .ok_or_else(|| "TEXT entity is missing its group 40 height".to_string())?;
+    if height <= 0.0 {
+        return Err("TEXT height must be finite and greater than zero".into());
+    }
+    let x = single_f64(tags, 10)?
+        .ok_or_else(|| "TEXT entity is missing its group 10 insertion X".to_string())?;
+    let y = single_f64(tags, 20)?
+        .ok_or_else(|| "TEXT entity is missing its group 20 insertion Y".to_string())?;
+    let rotation_degrees = single_f64(tags, 50)?.unwrap_or(0.0);
+    let insertion = Point2::new(x * scale_to_m, y * scale_to_m);
+    let height_m = height * scale_to_m;
+    let rotation_radians = rotation_degrees.to_radians();
+    if !insertion.x.is_finite()
+        || !insertion.y.is_finite()
+        || !height_m.is_finite()
+        || !rotation_radians.is_finite()
+    {
+        return Err("TEXT unit conversion overflowed".into());
+    }
+    let layer_name = single_str(tags, 8)?.unwrap_or_else(|| "0".into());
+    let style_name = single_str(tags, 7)?.unwrap_or_else(|| "STANDARD".into());
+    let text = DxfText {
+        text,
+        insertion,
+        height_m,
+        rotation_radians,
+        layer_name,
+        style_name,
+        source_handle: single_str(tags, 5)?,
+    };
+    text.validate_content()?;
+    Ok(SimpleTextResult::Supported(text))
 }
 
 fn parse_entity_geometry(
@@ -1273,6 +1488,13 @@ mod tests {
         text.into_bytes()
     }
 
+    fn text_dxf(version: &str, content: &str, extra: &str) -> Vec<u8> {
+        format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nTEXT\n5\nA1\n8\n0\n100\nAcDbEntity\n100\nAcDbText\n10\n1000\n20\n2000\n30\n0\n40\n2.5\n1\n{content}\n7\nSTANDARD\n50\n90\n{extra}0\nENDSEC\n0\nEOF\n"
+        )
+        .into_bytes()
+    }
+
     #[test]
     fn preview_uses_canonical_table_layer_for_core_apply() {
         let bytes = dxf_with_layer_table(
@@ -1359,6 +1581,156 @@ mod tests {
             preview.to_batch(DrawingId::new(1)).unwrap().entities.len(),
             1
         );
+    }
+
+    #[test]
+    fn imports_cyrillic_text_with_explicit_provenance_but_keeps_core_apply_gated() {
+        let bytes = text_dxf("AC1027", "\\U+041A\\U+041C-01", "");
+        let preview = import_preview(&bytes, &ImportOptions::default())
+            .expect("well-formed escaped Unicode TEXT should preview");
+        assert_eq!(preview.texts.len(), 1);
+        let text = &preview.texts[0];
+        assert_eq!(text.text, "КМ-01");
+        assert_eq!(text.insertion, Point2::new(1.0, 2.0));
+        assert!((text.height_m - 0.0025).abs() < 1e-15);
+        assert!((text.rotation_radians - std::f64::consts::FRAC_PI_2).abs() < 1e-15);
+        assert_eq!(text.layer_name, "0");
+        assert_eq!(text.style_name, "STANDARD");
+        assert_eq!(text.source_handle.as_deref(), Some("A1"));
+        let source = preview.source.as_ref().expect("units resolve source");
+        assert_eq!(source.sha256, preview.source_hash);
+        assert_eq!(
+            preview.report.source_sha256.as_deref(),
+            Some(preview.source_hash.as_str())
+        );
+        assert!(preview.report.has_critical());
+        assert!(!preview.can_apply);
+        assert!(
+            preview
+                .report
+                .items
+                .iter()
+                .any(|item| item.code == "text_not_applied_to_core_batch"
+                    && item.entity_handle.as_deref() == Some("A1"))
+        );
+        assert!(preview.to_batch(DrawingId::new(1)).is_err());
+
+        let accepted = import_preview(
+            &bytes,
+            &ImportOptions {
+                accept_critical_losses: true,
+                ..ImportOptions::default()
+            },
+        )
+        .expect("explicit critical-loss preview remains inspectable");
+        let batch = accepted
+            .to_batch(DrawingId::new(1))
+            .expect("explicitly accepted preview can apply geometry payload only");
+        assert!(batch.entities.is_empty());
+        assert_eq!(accepted.texts[0].text, "КМ-01");
+    }
+    #[test]
+    fn text_group_one_is_handled_only_after_payload_validation_and_retention() {
+        let supported = import_preview(
+            &text_dxf("AC1027", "\\U+041A\\U+041C-01", ""),
+            &ImportOptions::default(),
+        )
+        .expect("supported TEXT should preview");
+        assert_eq!(supported.texts.len(), 1);
+        assert_eq!(supported.texts[0].text, "КМ-01");
+        assert!(!supported.report.critical_losses.iter().any(|loss| {
+            loss.code == "unsupported_tag"
+                && loss.group_code == Some(1)
+                && loss.entity_handle.as_deref() == Some("A1")
+        }));
+        assert!(supported.report.critical_losses.iter().any(|loss| {
+            loss.code == "text_not_applied_to_core_batch"
+                && loss.group_code == Some(1)
+                && loss.entity_handle.as_deref() == Some("A1")
+        }));
+        assert!(!supported.can_apply);
+
+        let unsupported_alignment = import_preview(
+            &text_dxf("AC1027", "\\U+041A\\U+041C-01", "72\n1\n"),
+            &ImportOptions::default(),
+        )
+        .expect("unsupported alignment remains a reported preview");
+        assert!(unsupported_alignment.texts.is_empty());
+        assert!(!unsupported_alignment.can_apply);
+        assert!(unsupported_alignment.report.critical_losses.iter().any(|loss| {
+            loss.code == "unsupported_text_feature" && loss.group_code == Some(72)
+        }));
+        assert!(unsupported_alignment.report.critical_losses.iter().any(|loss| {
+            loss.code == "unsupported_tag"
+                && loss.group_code == Some(1)
+                && loss.entity_handle.as_deref() == Some("A1")
+        }));
+
+        let style_input = text_dxf("AC1027", "\\U+041A\\U+041C-01", "");
+        let style_text = String::from_utf8(style_input)
+            .expect("fixture DXF should be UTF-8")
+            .replace("7\nSTANDARD\n", "7\nCUSTOM\n");
+        let unsupported_style = import_preview(style_text.as_bytes(), &ImportOptions::default())
+            .expect("unsupported style remains a reported preview");
+        assert_eq!(unsupported_style.texts.len(), 1);
+        assert!(!unsupported_style.can_apply);
+        assert!(!unsupported_style.report.critical_losses.iter().any(|loss| {
+            loss.code == "unsupported_tag" && loss.group_code == Some(1)
+        }));
+        assert!(unsupported_style.report.critical_losses.iter().any(|loss| {
+            loss.code == "text_style_not_rendered" && loss.group_code == Some(7)
+        }));
+    }
+
+    #[test]
+    fn imports_raw_utf8_text_only_for_modern_declared_dxf() {
+        let modern = text_dxf("AC1021", "КМ-01", "");
+        let preview = import_preview(&modern, &ImportOptions::default())
+            .expect("AC1021 declares the modern UTF-8 DXF string format");
+        assert_eq!(preview.texts[0].text, "КМ-01");
+        assert_eq!(
+            preview.texts[0].source_handle.as_deref(),
+            Some("A1"),
+            "source handle remains bound to the typed text preview"
+        );
+
+        let legacy = text_dxf("AC1018", "КМ-01", "");
+        assert!(import_preview(&legacy, &ImportOptions::default())
+            .expect_err("legacy DXF must not contain raw UTF-8 values")
+            .contains("AC1021"));
+    }
+
+    #[test]
+    fn unsupported_text_alignment_flags_remain_critical_with_handle_provenance() {
+        let preview = import_preview(
+            &text_dxf("AC1027", "КМ-01", "72\n1\n"),
+            &ImportOptions::default(),
+        )
+        .expect("unsupported text layout remains reportable");
+        assert!(preview.texts.is_empty());
+        assert!(!preview.can_apply);
+        let loss = preview
+            .report
+            .critical_losses
+            .iter()
+            .find(|loss| loss.code == "unsupported_text_feature")
+            .expect("alignment mode must be explicit");
+        assert_eq!(loss.group_code, Some(72));
+        assert_eq!(loss.entity_handle.as_deref(), Some("A1"));
+        assert_eq!(
+            preview.report.source_sha256.as_deref(),
+            Some(preview.source_hash.as_str())
+        );
+    }
+
+    #[test]
+    fn rejects_text_outside_core_coordinate_domain() {
+        let ordinary = text_dxf("AC1027", "КМ-01", "");
+        let text = String::from_utf8(ordinary).expect("test DXF is UTF-8");
+        let outside_limit = text.replace("10\n1000\n", "10\n1000000000000001\n");
+        let error = import_preview(outside_limit.as_bytes(), &ImportOptions::default())
+            .expect_err("finite TEXT coordinates beyond the Core domain must be rejected");
+        assert!(error.contains("geometry limit"), "{error}");
     }
 
     #[test]

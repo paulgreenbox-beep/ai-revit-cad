@@ -792,7 +792,7 @@ fn document_metadata(document: &Document) -> CliResult<Value> {
     let snapshot_statuses: Vec<Value> = domain
         .snapshots()
         .map(|(id, snapshot)| {
-            let status = match domain.snapshot_status(id) {
+            let status = match document.configured_snapshot_status(id) {
                 Some(EngineeringSnapshotStatus::Current) => "current",
                 Some(EngineeringSnapshotStatus::Stale) => "stale",
                 None => "unavailable",

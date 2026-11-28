@@ -45,6 +45,10 @@ script_mod! {
                 gf_apply := Button{width: Fill text: "Apply record"}
             }
             View{width: Fill height: 32 flow: Right spacing: 5
+                gf_import_synthetic_survey := Button{width: Fill text: "Add synthetic survey to Document"}
+            }
+            Label{width: Fill text: "Синтетический учебный набор · не данные площадки" draw_text.color: #xe4b77a}
+            View{width: Fill height: 32 flow: Right spacing: 5
                 gf_save_snapshot := Button{width: Fill text: "Save selected snapshot"}
                 gf_snapshot_status := Label{width: Fill height: Fit text: "No snapshot" draw_text.color: #xaec0d1}
             }
@@ -239,6 +243,17 @@ script_mod! {
                 gf_section_id := TextInput{width: Fill height: 30 empty_text: "GeoSectionId · validated ID"}
                 gf_section_model := DropDown{width: Fill labels: ["No stored ground models"]}
                 gf_section_alignment := TextInput{width: Fill height: 130 is_multiline: true empty_text: "Ordered XY alignment · one pair per line, metres"}
+                Label{width: Fill text: "Vertex # is 1-based; Insert after uses 0 only on an empty alignment. Changes are staged until Apply record." draw_text.color: #xb6c8d8}
+                View{width: Fill height: 30 flow: Right spacing: 5
+                    gf_section_vertex_index := TextInput{width: 90 height: 30 empty_text: "Vertex #"}
+                    gf_section_vertex_x := TextInput{width: Fill height: 30 empty_text: "X, m · ±1000000"}
+                    gf_section_vertex_y := TextInput{width: Fill height: 30 empty_text: "Y, m · ±1000000"}
+                }
+                View{width: Fill height: 30 flow: Right spacing: 5
+                    gf_section_vertex_insert := Button{width: Fill text: "Insert after #"}
+                    gf_section_vertex_update := Button{width: Fill text: "Update vertex"}
+                    gf_section_vertex_remove := Button{width: Fill text: "Remove vertex"}
+                }
                 gf_section_source_ids := TextInput{width: Fill height: 44 is_multiline: true empty_text: "Source IDs · one per line"}
             }
             gf_foundation_host := View{width: Fill height: Fit flow: Down spacing: 6 visible: false
@@ -356,6 +371,10 @@ script_mod! {
                 gf_section_spacing := TextInput{width: 120 height: 30 text: "1.0" empty_text: "max spacing, m"}
                 Label{width: Fit text: "m · bounded query" draw_text.color: #x9fb3c7}
             }
+            View{width: Fill height: 32 flow: Right spacing: 5 padding: Inset{left: 8 right: 8}
+                gf_section_preview_toggle := Button{width: Fit text: "Toggle saved-section preview"}
+                Label{width: Fill text: "Uses the current saved section; Apply or reload drafts first." draw_text.color: #x9fb3c7}
+            }
             gf_view_title := Label{width: Fill height: Fit text: "Plan · no current model" draw_text.color: #xc4d2df}
             gf_render_status := Label{width: Fill height: Fit text: "MODEL_INCOMPLETE · no typed ground projection" draw_text.color: #xf2c47c}
             gf_engineering_hold := Label{width: Fill height: Fit text: "GEO geometry/query only · foundation pressure/settlement conditional · bearing and design checks HOLD" draw_text.color: #xe4b77a}
@@ -419,8 +438,15 @@ pub(super) enum GeoFoundationDraft {
     UnknownZone(UnknownZone),
 }
 
+#[derive(Clone, Copy)]
+enum SectionVertexAction {
+    Insert,
+    Update,
+    Remove,
+}
+
 pub(super) const GEO_FOUNDATION_ALIASES: &[&str] = &[
-    "GeoFoundationWorkspace", "gf_workspace", "workspace_geo_foundation", "gf_load_demo", "gf_reload", "gf_apply", "gf_save_snapshot", "gf_snapshot_status",
+    "GeoFoundationWorkspace", "gf_workspace", "workspace_geo_foundation", "gf_load_demo", "gf_import_synthetic_survey", "gf_reload", "gf_apply", "gf_save_snapshot", "gf_snapshot_status",
     "gf_binding_label", "gf_status", "gf_attempt_status", "gf_snapshot_select", "gf_snapshot_id", "gf_model_select", "gf_new_model",
     "gf_new_scenario", "gf_scenario_select", "gf_tab_sources", "gf_tab_soils", "gf_tab_iges",
     "gf_tab_boreholes", "gf_tab_model", "gf_tab_water", "gf_tab_sections", "gf_tab_contacts",
@@ -451,7 +477,8 @@ pub(super) const GEO_FOUNDATION_ALIASES: &[&str] = &[
     "gf_water_observation_id", "gf_water_x", "gf_water_y", "gf_water_observed_at",
     "gf_water_elevation_state", "gf_water_elevation", "gf_water_elevation_source_ids",
     "gf_sections_host", "gf_section_select", "gf_new_section", "gf_section_id", "gf_section_model",
-    "gf_section_alignment", "gf_section_source_ids", "gf_foundation_host", "gf_layout_status",
+    "gf_section_alignment", "gf_section_vertex_index", "gf_section_vertex_x", "gf_section_vertex_y",
+    "gf_section_vertex_insert", "gf_section_vertex_update", "gf_section_vertex_remove", "gf_section_source_ids", "gf_foundation_host", "gf_layout_status",
     "gf_layout_id", "gf_placement_select", "gf_placement_add", "gf_placement_delete",
     "gf_placement_id", "gf_placement_kind", "gf_placement_x", "gf_placement_y", "gf_placement_z",
     "gf_placement_length_x", "gf_placement_width_y", "gf_placement_thickness", "gf_placement_strip_length",
@@ -465,7 +492,7 @@ pub(super) const GEO_FOUNDATION_ALIASES: &[&str] = &[
     "gf_foundation_bedding_note", "gf_foundation_input_json", "gf_foundation_analyze", "gf_view_plan", "gf_view_section", "gf_view_3d",
     "gf_view_foundation_plan", "gf_view_foundation_3d", "gf_view_pressure", "gf_view_settlement",
     "gf_fit", "gf_show_unknown", "gf_show_terrain", "gf_show_contacts", "gf_visible_ige",
-    "gf_show_boreholes", "gf_show_water", "gf_show_foundations", "gf_section_spacing",
+    "gf_show_boreholes", "gf_show_water", "gf_show_foundations", "gf_section_spacing", "gf_section_preview_toggle",
     "gf_view_title", "gf_render_status", "gf_engineering_hold", "gf_canvas_host", "gf_canvas", "gf_scene_host", "gf_viewport",
     "gf_selection_label", "gf_inspector_text", "gf_report_text", "gf_query_kind", "gf_query_x", "gf_query_y",
     "gf_query_spacing", "gf_query_run", "gf_query_text",
@@ -867,6 +894,11 @@ impl App {
                 || self.geo_foundation_ui.new_record
                 || self.geo_foundation_ui.active_tab == GeoFoundationTab::Contacts && self.geo_foundation_ui.selected_contact.is_some()
                 || self.geo_foundation_ui.active_tab == GeoFoundationTab::UnknownZones && self.geo_foundation_ui.unknown_zone_index.is_some());
+        let section_editor = record_editor
+            && self.geo_foundation_ui.active_tab == GeoFoundationTab::Sections
+            && !self.geo_foundation_ui.layout_dirty
+            && !self.geo_foundation_ui.layout_fields_dirty
+            && matches!(self.geo_foundation_ui.draft.as_ref(), Some(GeoFoundationDraft::Section(_)));
         let layout_editor = self.document.is_some() && !self.geo_foundation_ui.binding_stale;
         let numerical_editor = layout_editor && !self.geo_foundation_ui.analysis_controls_stale;
         for widget in [
@@ -893,7 +925,31 @@ impl App {
         for widget in [ids!(gf_manual_k_kn_m3), ids!(gf_manual_gap_m), ids!(gf_foundation_bedding_note)] {
             self.ui.text_input(cx, widget).set_is_read_only(cx, !numerical_editor);
         }
+        for widget in [ids!(gf_section_vertex_index), ids!(gf_section_vertex_x), ids!(gf_section_vertex_y)] {
+            self.ui.text_input(cx, widget).set_is_read_only(cx, !section_editor);
+        }
         self.ui.button(cx, ids!(gf_apply)).set_enabled(cx, self.document.is_some() && !self.geo_foundation_ui.binding_stale && self.geo_foundation_ui.draft_dirty);
+        self.ui.button(cx, ids!(gf_import_synthetic_survey)).set_enabled(cx,
+            self.document.is_some()
+                && self.geo_foundation_ui.binding.is_some()
+                && !self.geo_foundation_ui.binding_stale
+                && !self.geo_foundation_ui.draft_dirty
+                && !self.geo_foundation_ui.layout_dirty
+                && !self.geo_foundation_ui.layout_fields_dirty
+                && !self.geo_foundation_ui.analysis_controls_dirty
+                && !self.geo_foundation_ui.analysis_controls_stale
+                && self.geo_foundation_ui.projection.is_some());
+        for widget in [ids!(gf_section_vertex_insert), ids!(gf_section_vertex_update), ids!(gf_section_vertex_remove)] {
+            self.ui.button(cx, widget).set_enabled(cx, section_editor);
+        }
+        self.ui.button(cx, ids!(gf_section_preview_toggle)).set_enabled(cx,
+            self.document.is_some()
+                && !self.geo_foundation_ui.binding_stale
+                && !self.geo_foundation_ui.draft_dirty
+                && !self.geo_foundation_ui.layout_dirty
+                && !self.geo_foundation_ui.layout_fields_dirty
+                && self.geo_foundation_ui.selected_section.is_some()
+                && self.geo_foundation_ui.projection.as_ref().is_some_and(|projection| projection.resolved.is_some()));
         self.ui.button(cx, ids!(gf_layout_save)).set_enabled(cx, self.document.is_some() && !self.geo_foundation_ui.binding_stale && self.geo_foundation_ui.layout_dirty);
         self.ui.button(cx, ids!(gf_save_snapshot)).set_enabled(cx, self.document.is_some() && !self.geo_foundation_ui.binding_stale && !self.geo_foundation_ui.draft_dirty && !self.geo_foundation_ui.layout_dirty);
         let has_numerical_basis = self.geo_foundation_ui.selected_control_template.is_some()
@@ -1003,6 +1059,10 @@ impl App {
         }
         if self.ui.button(cx, ids!(gf_load_demo)).clicked(actions) {
             self.geo_foundation_load_demo_ui(cx);
+            return;
+        }
+        if self.ui.button(cx, ids!(gf_import_synthetic_survey)).clicked(actions) {
+            self.geo_foundation_import_synthetic_survey(cx);
             return;
         }
         if self.ui.button(cx, ids!(gf_apply)).clicked(actions) {
@@ -1426,6 +1486,132 @@ impl App {
         self.ui.label(cx, ids!(gf_attempt_status)).set_text(cx, message);
     }
 
+    fn geo_foundation_import_synthetic_survey(&mut self, cx: &mut Cx) {
+        if self.document.is_none() || self.geo_foundation_ui.binding.is_none() {
+            self.geo_foundation_show_status(cx, "DOCUMENT_REQUIRED", "Open and reload a current Document before importing the synthetic educational dataset.");
+            return;
+        }
+        if self.geo_foundation_ui.binding_stale
+            || self.geo_foundation_ui.draft_dirty
+            || self.geo_foundation_ui.layout_dirty
+            || self.geo_foundation_ui.layout_fields_dirty
+            || self.geo_foundation_ui.analysis_controls_dirty
+            || self.geo_foundation_ui.analysis_controls_stale
+        {
+            self.geo_foundation_show_status(cx, "IMPORT_BLOCKED", "Apply or reload pending GEO/Foundation edits before importing the synthetic educational dataset.");
+            return;
+        }
+        let Some(binding) = self.geo_foundation_ui.binding.clone() else {
+            self.geo_foundation_show_status(cx, "DOCUMENT_REQUIRED", "Reload a current Document projection before importing the synthetic educational dataset.");
+            return;
+        };
+        let Some(projection) = self.geo_foundation_ui.projection.as_ref() else {
+            self.geo_foundation_show_status(cx, "MODEL_INCOMPLETE", "A current GEO projection is required before importing the synthetic educational dataset.");
+            return;
+        };
+        if projection.binding != binding {
+            self.geo_foundation_show_status(cx, "STALE_BINDING", "Reload the current Document projection before importing the synthetic educational dataset.");
+            return;
+        }
+
+        let synthetic = match geo_core::synthetic_survey_state() {
+            Ok(state) => state,
+            Err(error) => {
+                self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", &format!("Synthetic educational dataset could not be prepared: {error}"));
+                return;
+            }
+        };
+        let model_id = match GroundModelId::new(geo_core::SYNTHETIC_SURVEY_MODEL_ID.to_owned()) {
+            Ok(id) if synthetic.records.models.contains_key(&id) => id,
+            Ok(_) => {
+                self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", "Synthetic educational dataset has no declared GroundModel.");
+                return;
+            }
+            Err(error) => {
+                self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", &error.to_string());
+                return;
+            }
+        };
+        let scenario_id = match GroundScenarioId::new(geo_core::SYNTHETIC_SURVEY_SCENARIO_ID.to_owned()) {
+            Ok(id) if synthetic.records.scenarios.get(&id).is_some_and(|scenario| scenario.model_id == model_id) => id,
+            Ok(_) => {
+                self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", "Synthetic educational dataset has no scenario bound to its declared GroundModel.");
+                return;
+            }
+            Err(error) => {
+                self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", &error.to_string());
+                return;
+            }
+        };
+        let Some(section_id) = synthetic.records.models.get(&model_id)
+            .and_then(|model| model.section_ids.first()).cloned()
+        else {
+            self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", "Synthetic educational dataset has no saved section for preview.");
+            return;
+        };
+        if !synthetic.records.sections.contains_key(&section_id) {
+            self.geo_foundation_show_status(cx, "SYNTHETIC_DATASET_INVALID", "Synthetic GroundModel refers to a missing saved section.");
+            return;
+        }
+
+        let existing = &projection.state.records;
+        let incoming = &synthetic.records;
+        let collision = if incoming.sources.keys().any(|id| existing.sources.contains_key(id)) {
+            Some("source")
+        } else if incoming.soils.keys().any(|id| existing.soils.contains_key(id)) {
+            Some("soil")
+        } else if incoming.iges.keys().any(|id| existing.iges.contains_key(id)) {
+            Some("IGE")
+        } else if incoming.boreholes.keys().any(|id| existing.boreholes.contains_key(id)) {
+            Some("borehole")
+        } else if incoming.models.keys().any(|id| existing.models.contains_key(id)) {
+            Some("GroundModel")
+        } else if incoming.scenarios.keys().any(|id| existing.scenarios.contains_key(id)) {
+            Some("scenario")
+        } else if incoming.water_observations.keys().any(|id| existing.water_observations.contains_key(id)) {
+            Some("water observation")
+        } else if incoming.sections.keys().any(|id| existing.sections.contains_key(id)) {
+            Some("section")
+        } else {
+            None
+        };
+        if let Some(kind) = collision {
+            self.geo_foundation_show_status(cx, "ID_COLLISION", &format!(
+                "Synthetic educational dataset was not imported: an existing {kind} uses a fixture ID. No records were overwritten."
+            ));
+            return;
+        }
+
+        match self.geo_foundation_execute(
+            cx,
+            vec![GeoCommand::ImportRecords { records: synthetic.records }],
+            binding,
+        ) {
+            Ok(()) => {
+                self.geo_foundation_ui.selected_snapshot = None;
+                self.geo_foundation_ui.selected_foundation_snapshot = None;
+                self.geo_foundation_ui.selected_model = Some(model_id);
+                self.geo_foundation_ui.selected_scenario = Some(scenario_id);
+                self.geo_foundation_ui.selected_section = Some(section_id);
+                self.geo_foundation_ui.active_tab = GeoFoundationTab::Sections;
+                self.geo_foundation_ui.view = GeoFoundationView::Section;
+                self.geo_foundation_ui.new_record = false;
+                self.geo_foundation_ui.draft = None;
+                self.geo_foundation_ui.draft_dirty = false;
+                self.geo_foundation_ui.binding_stale = false;
+                self.geo_foundation_ui.pan_anchor = None;
+                self.geo_foundation_ui.fit_pending = true;
+                self.geo_foundation_refresh_projection(cx);
+                self.geo_foundation_render_changed(cx, true);
+                self.geo_foundation_apply_visibility(cx);
+                self.geo_foundation_show_status(cx, "SYNTHETIC_EDUCATIONAL_DATASET", "Synthetic educational dataset added to the current Document and selected for section preview; it is not site data or engineering approval.");
+            }
+            Err(error) => self.geo_foundation_show_status(cx, "SYNTHETIC_IMPORT_FAILED", &format!(
+                "Synthetic educational dataset was not imported: {error}"
+            )),
+        }
+    }
+
     fn geo_foundation_handle_record_creation(&mut self, cx: &mut Cx, actions: &Actions) {
         if self.ui.button(cx, ids!(gf_new_source)).clicked(actions) {
             let id = GeoFoundationUi::draft_id("source", self.geo_foundation_ui.source_ids.iter().map(|id| id.as_str()));
@@ -1717,6 +1903,22 @@ impl App {
                 return;
             }
         }
+        if self.ui.button(cx, ids!(gf_section_vertex_insert)).clicked(actions) {
+            self.geo_foundation_edit_section_vertex(cx, SectionVertexAction::Insert);
+            return;
+        }
+        if self.ui.button(cx, ids!(gf_section_vertex_update)).clicked(actions) {
+            self.geo_foundation_edit_section_vertex(cx, SectionVertexAction::Update);
+            return;
+        }
+        if self.ui.button(cx, ids!(gf_section_vertex_remove)).clicked(actions) {
+            self.geo_foundation_edit_section_vertex(cx, SectionVertexAction::Remove);
+            return;
+        }
+        if self.ui.button(cx, ids!(gf_section_preview_toggle)).clicked(actions) {
+            self.geo_foundation_toggle_saved_section_preview(cx);
+            return;
+        }
         for (widget, view) in [
             (ids!(gf_view_plan), GeoFoundationView::GroundPlan),
             (ids!(gf_view_section), GeoFoundationView::Section),
@@ -1764,6 +1966,187 @@ impl App {
             self.geo_foundation_ui.screen_key = None;
             self.geo_foundation_render_changed(cx, false);
         }
+    }
+
+    fn geo_foundation_edit_section_vertex(&mut self, cx: &mut Cx, action: SectionVertexAction) {
+        if self.document.is_none() || self.geo_foundation_ui.binding.is_none() {
+            self.geo_foundation_show_status(cx, "DOCUMENT_REQUIRED", "Open and reload a current Document before editing section vertices.");
+            return;
+        }
+        if self.geo_foundation_ui.binding_stale
+            || self.geo_foundation_ui.layout_dirty
+            || self.geo_foundation_ui.layout_fields_dirty
+        {
+            self.geo_foundation_show_status(cx, "STALE_BINDING", "Apply or reload the current Document/Layout before editing section vertices; draft text is retained.");
+            return;
+        }
+        let Some(GeoFoundationDraft::Section(mut section)) = self.geo_foundation_ui.draft.clone() else {
+            self.geo_foundation_show_status(cx, "SECTION_REQUIRED", "Select or create a saved section before using vertex controls.");
+            return;
+        };
+        let alignment_text = self.ui.text_input(cx, ids!(gf_section_alignment)).text();
+        let mut points = match parse_xy_pairs(&alignment_text, "Section alignment") {
+            Ok(points) => points,
+            Err(error) => {
+                self.geo_foundation_show_status(cx, "INVALID_INPUT", &error);
+                return;
+            }
+        };
+        if points.len() > geo_core::MAX_SECTION_POINTS {
+            self.geo_foundation_show_status(cx, "INVALID_INPUT", "Section alignment exceeds the GEO vertex limit.");
+            return;
+        }
+        let coordinate_limit = geo_core::MAX_ABS_COORDINATE_M;
+        if points.iter().flatten().any(|coordinate| coordinate.abs() > coordinate_limit) {
+            self.geo_foundation_show_status(cx, "INVALID_INPUT", &format!(
+                "Every section X/Y coordinate must be finite and within ±{coordinate_limit} m."
+            ));
+            return;
+        }
+        let vertex_index = match self.ui.text_input(cx, ids!(gf_section_vertex_index)).text().trim().parse::<usize>() {
+            Ok(index) => index,
+            Err(_) => {
+                self.geo_foundation_show_status(cx, "INVALID_INPUT", "Vertex # must be a non-negative whole number; it is 1-based except 0 starts an empty alignment.");
+                return;
+            }
+        };
+
+        let next_vertex_index = match action {
+            SectionVertexAction::Insert => {
+                if points.len() >= geo_core::MAX_SECTION_POINTS {
+                    self.geo_foundation_show_status(cx, "INVALID_INPUT", "Section alignment has reached the GEO vertex limit.");
+                    return;
+                }
+                let insert_at = if points.is_empty() && vertex_index == 0 {
+                    0
+                } else if vertex_index > 0 && vertex_index <= points.len() {
+                    vertex_index
+                } else {
+                    self.geo_foundation_show_status(cx, "INVALID_INPUT", "Insert after vertex #1..N; use 0 only to add the first point to an empty alignment.");
+                    return;
+                };
+                let point = match parse_section_vertex_point(
+                    &self.ui.text_input(cx, ids!(gf_section_vertex_x)).text(),
+                    &self.ui.text_input(cx, ids!(gf_section_vertex_y)).text(),
+                ) {
+                    Ok(point) => point,
+                    Err(error) => {
+                        self.geo_foundation_show_status(cx, "INVALID_INPUT", &error);
+                        return;
+                    }
+                };
+                points.insert(insert_at, point);
+                insert_at + 1
+            }
+            SectionVertexAction::Update => {
+                if vertex_index == 0 || vertex_index > points.len() {
+                    self.geo_foundation_show_status(cx, "INVALID_INPUT", "Update requires an existing 1-based vertex number.");
+                    return;
+                }
+                let point = match parse_section_vertex_point(
+                    &self.ui.text_input(cx, ids!(gf_section_vertex_x)).text(),
+                    &self.ui.text_input(cx, ids!(gf_section_vertex_y)).text(),
+                ) {
+                    Ok(point) => point,
+                    Err(error) => {
+                        self.geo_foundation_show_status(cx, "INVALID_INPUT", &error);
+                        return;
+                    }
+                };
+                points[vertex_index - 1] = point;
+                vertex_index
+            }
+            SectionVertexAction::Remove => {
+                if points.len() <= 2 {
+                    self.geo_foundation_show_status(cx, "INVALID_INPUT", "A section needs at least two vertices; removal was not applied.");
+                    return;
+                }
+                if vertex_index == 0 || vertex_index > points.len() {
+                    self.geo_foundation_show_status(cx, "INVALID_INPUT", "Remove requires an existing 1-based vertex number.");
+                    return;
+                }
+                points.remove(vertex_index - 1);
+                vertex_index.min(points.len())
+            }
+        };
+
+        section.polyline_xy_m = points;
+        let selected_point = section.polyline_xy_m.get(next_vertex_index.saturating_sub(1)).copied();
+        let alignment_text = section.polyline_xy_m.iter()
+            .map(|point| format!("{}, {}", point[0], point[1]))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let section_id = section.id.clone();
+        self.geo_foundation_ui.selected_section = Some(section_id);
+        self.geo_foundation_ui.draft = Some(GeoFoundationDraft::Section(section));
+        self.geo_foundation_ui.mark_draft_dirty();
+        self.geo_foundation_set_input(cx, ids!(gf_section_alignment), &alignment_text);
+        self.geo_foundation_set_input(cx, ids!(gf_section_vertex_index), &next_vertex_index.to_string());
+        if let Some(point) = selected_point {
+            self.geo_foundation_set_input(cx, ids!(gf_section_vertex_x), &point[0].to_string());
+            self.geo_foundation_set_input(cx, ids!(gf_section_vertex_y), &point[1].to_string());
+        }
+        self.geo_foundation_clear_scene(cx);
+        self.geo_foundation_apply_visibility(cx);
+        self.geo_foundation_show_status(cx, "INPUT_ONLY", "Section vertex change is staged in the current draft. Use Apply record to save it to the current Document.");
+    }
+
+    fn geo_foundation_toggle_saved_section_preview(&mut self, cx: &mut Cx) {
+        if self.document.is_none() {
+            self.geo_foundation_show_status(cx, "DOCUMENT_REQUIRED", "Open a current Document before previewing a saved section.");
+            return;
+        }
+        if self.geo_foundation_ui.draft_dirty
+            || self.geo_foundation_ui.binding_stale
+            || self.geo_foundation_ui.layout_dirty
+            || self.geo_foundation_ui.layout_fields_dirty
+        {
+            self.geo_foundation_show_status(cx, "DRAFT_PENDING", "Apply or reload pending edits before previewing the saved section; the preview does not include draft vertices.");
+            return;
+        }
+        let Some(section_id) = self.geo_foundation_ui.selected_section.as_ref() else {
+            self.geo_foundation_show_status(cx, "SECTION_REQUIRED", "Select a saved section before toggling its preview.");
+            return;
+        };
+        let Some(projection) = self.geo_foundation_ui.projection.as_ref() else {
+            self.geo_foundation_show_status(cx, "MODEL_INCOMPLETE", "A current GEO projection is required for saved-section preview.");
+            return;
+        };
+        let Some(resolved) = projection.resolved.as_ref() else {
+            self.geo_foundation_show_status(cx, "MODEL_INCOMPLETE", "The current projection has no resolved GEO closure for section preview.");
+            return;
+        };
+        let Some(saved_section) = projection.state.records.sections.get(section_id) else {
+            self.geo_foundation_show_status(cx, "SECTION_REQUIRED", "The selected section is not saved in the current GEO records.");
+            return;
+        };
+        let currentness = match geo_core::snapshot_currentness(&projection.state, &resolved.snapshot) {
+            Ok(currentness) => currentness,
+            Err(error) => {
+                self.geo_foundation_show_status(cx, "STALE_SNAPSHOT", &format!("Section preview currentness check failed: {error}"));
+                return;
+            }
+        };
+        if currentness != geo_core::SnapshotCurrentness::Current
+            || resolved.snapshot.records.sections.get(section_id) != Some(saved_section)
+        {
+            self.geo_foundation_show_status(cx, "STALE_SNAPSHOT", "The selected preview closure does not contain the current saved section; choose current records or reload.");
+            return;
+        }
+        if resolved.snapshot.selection.model_id != saved_section.model_id {
+            self.geo_foundation_show_status(cx, "MODEL_MISMATCH", "Select the saved section's GroundModel before opening its preview.");
+            return;
+        }
+
+        self.geo_foundation_ui.view = if self.geo_foundation_ui.view == GeoFoundationView::Section {
+            GeoFoundationView::GroundPlan
+        } else {
+            GeoFoundationView::Section
+        };
+        self.geo_foundation_ui.pan_anchor = None;
+        self.geo_foundation_ui.fit_pending = true;
+        self.geo_foundation_render_changed(cx, true);
+        self.geo_foundation_apply_visibility(cx);
     }
 
     fn geo_foundation_handle_input_changes(&mut self, cx: &mut Cx, actions: &Actions) {
@@ -2574,8 +2957,7 @@ impl App {
                 let spacing = parse_finite_field(&self.ui.text_input(cx, ids!(gf_query_spacing)).text(), "Section query spacing, m");
                 section_id.and_then(|section_id| spacing.map(|spacing| (section_id, spacing))).and_then(|(section_id, spacing)| {
                     if spacing <= 0.0 { return Err("Section query spacing must be greater than 0.".into()); }
-                    let section = resolved.snapshot.records.sections.get(section_id).ok_or_else(|| "Selected section is not inside the resolved snapshot closure.".to_owned())?;
-                    geo_core::geometry::query_section(resolved, &section.polyline_xy_m, spacing).map_err(|error| error.to_string())
+                    geo_core::query_saved_section(resolved, section_id, spacing).map_err(|error| error.to_string())
                 })
             }
             2 => geo_core::geometry::layer_volumes(resolved).map_err(|error| error.to_string()),
@@ -4458,6 +4840,16 @@ pub(super) fn parse_xy_pairs(text: &str, label: &str) -> Result<Vec<[f64; 2]>, S
         ]);
     }
     Ok(points)
+}
+
+fn parse_section_vertex_point(x_text: &str, y_text: &str) -> Result<[f64; 2], String> {
+    let x = parse_finite_field(x_text, "Section vertex X, m")?;
+    let y = parse_finite_field(y_text, "Section vertex Y, m")?;
+    let limit = geo_core::MAX_ABS_COORDINATE_M;
+    if x.abs() > limit || y.abs() > limit {
+        return Err(format!("Section vertex coordinates must be within ±{limit} m."));
+    }
+    Ok([x, y])
 }
 
 pub(super) fn source_ids_text(ids: &[SourceId]) -> String {

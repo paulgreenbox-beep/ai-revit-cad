@@ -1099,7 +1099,7 @@ impl App {
                 || !result.examined_family.main_candidate_ids.contains(&id)
                 || !result.examined_family.eligible_candidate_ids.contains(&id)
                 || [&candidate.fellenius, &candidate.bishop].iter().any(|m| {
-                    m.selected_family_eligibility.state != CheckState::Passed
+                    m.selected_family_eligibility.state != geotech_core::circular::CheckState::Passed
                         || !m.accepted_factor.is_some_and(|f| f.is_finite() && f > 0.0)
                 })
             {

@@ -773,7 +773,7 @@ impl Document {
                 commands.iter().any(|c|matches!(c,Command::Engineering(c)if command(c)))))
     }
     pub(super) fn refresh_format_version(&mut self) {
-        self.format_version = if self.has_geo_foundation_history(){GEO_FOUNDATION_NATIVE_FORMAT_VERSION}else if self.has_configurator_history(){STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION}else if self.has_foundation_structural_history(){FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION}else if self.has_circular_engineering_history(){4}else if self.has_engineering_history() {
+        self.format_version = if self.has_cad_model_history(){CAD_MODEL_NATIVE_FORMAT_VERSION}else if self.has_joints_history() || self.has_physical_admission_history(){JOINTS_NATIVE_FORMAT_VERSION}else if self.has_sheets_history(){SHEETS_NATIVE_FORMAT_VERSION}else if self.has_geo_foundation_history(){GEO_FOUNDATION_NATIVE_FORMAT_VERSION}else if self.has_configurator_history(){STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION}else if self.has_foundation_structural_history(){FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION}else if self.has_circular_engineering_history(){4}else if self.has_engineering_history() {
             3
         } else {
             NATIVE_FORMAT_VERSION

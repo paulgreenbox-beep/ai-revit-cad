@@ -2316,6 +2316,7 @@ mod tests {
     #[test]
     fn circular_render_clips_gpu_coordinates_without_clamping_world_geometry() {
         let layer = AnalysisCanvasLayer {
+            rasters: Vec::new(),
             triangles: vec![ScreenTriangle {
                 vertices: [
                     DraftPoint::new(-1e21, -1e21),
@@ -2374,6 +2375,7 @@ mod tests {
             color: MASS,
         };
         let layer = AnalysisCanvasLayer {
+            rasters: Vec::new(),
             triangles: std::iter::repeat_with(|| ScreenTriangle {
                 vertices: triangle.vertices,
                 color: triangle.color,

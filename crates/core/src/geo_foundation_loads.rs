@@ -58,7 +58,7 @@ impl Document {
             }
             GeoFoundationLoadBinding::Configured { snapshot_id, content_fingerprint } => {
                 self.retained_geo_configured_load_source(*snapshot_id, content_fingerprint)?;
-                Ok(self.structural_configurator().snapshot_status(*snapshot_id)
+                Ok(self.configured_snapshot_status(*snapshot_id)
                     == Some(EngineeringSnapshotStatus::Current))
             }
         }
@@ -157,6 +157,15 @@ fn configured_group_load(
     foundation_id: &str,
     placement: &foundation_core::FoundationPlacement,
 ) -> Result<foundation_core::PressureLoad, CoreError> {
+    // Gate 2.4 admits this single boundary after joint numerical/source review.
+    crate::engineering_geo_load_bridge::configured_group_load_via_contracts(snapshot, foundation_id, placement)
+}
+
+pub(crate) fn legacy_configured_group_load(
+    snapshot: &ConfiguratorAnalysisSnapshot,
+    foundation_id: &str,
+    placement: &foundation_core::FoundationPlacement,
+) -> Result<foundation_core::PressureLoad, CoreError> {
     let id = foundation_core::FoundationId::new(foundation_id).map_err(load_error)?;
     if placement_id(placement) != foundation_id {
         return Err(load_error("configured load foundation identity differs from its GEO placement"));
@@ -251,6 +260,128 @@ mod tests {
         assert_eq!(load.original_structural_reactions[0].location_m, [2.0, 5.0, 0.0]);
         assert_eq!(load.original_structural_reactions[0].external_force_kn, [0.0, 0.0, -100.0]);
         assert_eq!(load.components.len(), 1);
+    }
+
+    #[test]
+    fn physical_history_fails_closed_for_configured_reactions() {
+        use structural_configurator::{PhysicalProfileAdmission, PhysicalProfileAdmissionScope,
+            PhysicalProfileDimensionSource, PhysicalProfileShape, ProfileVisual,
+            physical_profile_dimensions_fingerprint};
+        let mut document = Document::new("physical history and archived reactions").unwrap();
+        let mut commands = geo_foundation_demo_commands().unwrap();
+        for command in &mut commands {
+            if let Command::StructuralConfigurator(
+                StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { building, foundation_groups },
+            ) = command {
+                let visual = ProfileVisual { width_m: 0.2, depth_m: 0.3,
+                    web_thickness_m: 0.012, flange_thickness_m: 0.02 };
+                let profile = &mut building.profiles[0];
+                profile.visualization = Some(visual.clone());
+                profile.physical_admission = Some(PhysicalProfileAdmission {
+                    shape: PhysicalProfileShape::IdealizedIWithoutFillets,
+                    dimension_source: PhysicalProfileDimensionSource::ExistingVisualization,
+                    dimensions_fingerprint: physical_profile_dimensions_fingerprint(&visual),
+                    provenance: profile.provenance.clone(),
+                    scope: PhysicalProfileAdmissionScope::GeometryOnly,
+                });
+                for group in foundation_groups {
+                    group.input.mesh = foundation_core::MeshSpec { nx: 4, ny: 4 };
+                }
+            }
+        }
+        commit_commands(&mut document, "physical-source", commands);
+        let archive = analyze_configured_building(document.structural_configurator().current().unwrap(),
+            ConfiguratorAnalysisRequest::WholeBuilding, identity()).unwrap();
+        assert_eq!(archive.physical_detail_scope(), ConfiguredPhysicalDetailScope::FrameSelfWeightOnlyExcludesDetailedJoints);
+        let id = commit_commands(&mut document, "physical-archive", vec![
+            Command::StructuralConfigurator(StructuralConfiguratorCommand::SaveAnalysisSnapshot { snapshot: archive.clone() }),
+        ]).delta.structural_configurator.created_snapshots[0];
+        let binding = GeoFoundationLoadBinding::Configured { snapshot_id: id,
+            content_fingerprint: archive.content_fingerprint.clone() };
+        assert_eq!(document.configured_analytical_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
+        assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+        assert!(!document.geo_foundation_load_is_current(&binding).unwrap());
+        let unchanged_source = document.structural_configurator().current().unwrap().clone();
+
+        // This unrelated edit leaves the analytical graph unchanged but still
+        // invalidates the physical binding under the conservative policy.
+        let mut soil = document.geo_state().records.soils.values().next().unwrap().clone();
+        if let geo_core::Parameter::Known { value, .. } = &mut soil.parameters.cohesion_kpa {
+            *value += 0.1;
+        } else { panic!("fixture needs explicit cohesion"); }
+        commit_commands(&mut document, "later-soil-edit", vec![
+            Command::GeoFoundation(GeoFoundationCommand::EditGeo {
+                command: geo_core::GeoCommand::UpsertSoil { record: soil },
+            }),
+        ]);
+        for step in 0..3 {
+            assert_eq!(document.structural_configurator().current(), Some(&unchanged_source));
+            assert_eq!(document.structural_configurator().snapshot(id), Some(&archive));
+            assert_eq!(document.configured_analytical_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
+            assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+            assert!(!document.geo_foundation_load_is_current(&binding).unwrap());
+            let reopened = Document::from_json_str(&document.to_json_string().unwrap()).unwrap();
+            assert_eq!(reopened.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+            assert!(!reopened.geo_foundation_load_is_current(&binding).unwrap());
+            if step == 0 { document.undo().unwrap().unwrap(); }
+            if step == 1 { document.redo().unwrap().unwrap(); }
+        }
+    }
+
+    #[test]
+    fn old_archive_does_not_revive_when_physical_admission_is_undone() {
+        use structural_configurator::{PhysicalProfileAdmission, PhysicalProfileAdmissionScope,
+            PhysicalProfileDimensionSource, PhysicalProfileShape, ProfileVisual,
+            physical_profile_dimensions_fingerprint};
+        let mut document = Document::new("old reaction archive and physical admission").unwrap();
+        let mut commands = geo_foundation_demo_commands().unwrap();
+        for command in &mut commands {
+            if let Command::StructuralConfigurator(
+                StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { foundation_groups, .. },
+            ) = command {
+                for group in foundation_groups {
+                    group.input.mesh = foundation_core::MeshSpec { nx: 4, ny: 4 };
+                }
+            }
+        }
+        commit_commands(&mut document, "legacy-source", commands);
+        let archive = analyze_configured_building(document.structural_configurator().current().unwrap(),
+            ConfiguratorAnalysisRequest::WholeBuilding, identity()).unwrap();
+        let id = commit_commands(&mut document, "legacy-archive", vec![
+            Command::StructuralConfigurator(StructuralConfiguratorCommand::SaveAnalysisSnapshot { snapshot: archive.clone() }),
+        ]).delta.structural_configurator.created_snapshots[0];
+        let binding = GeoFoundationLoadBinding::Configured { snapshot_id: id,
+            content_fingerprint: archive.content_fingerprint.clone() };
+        assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
+        assert!(document.geo_foundation_load_is_current(&binding).unwrap());
+        let source = document.structural_configurator().current().unwrap();
+        let mut building = source.building.clone();
+        let foundation_groups = source.foundation_groups.values().cloned().collect();
+        let visual = ProfileVisual { width_m: 0.2, depth_m: 0.3,
+            web_thickness_m: 0.012, flange_thickness_m: 0.02 };
+        let profile = &mut building.profiles[0];
+        profile.visualization = Some(visual.clone());
+        profile.physical_admission = Some(PhysicalProfileAdmission {
+            shape: PhysicalProfileShape::IdealizedIWithoutFillets,
+            dimension_source: PhysicalProfileDimensionSource::ExistingVisualization,
+            dimensions_fingerprint: physical_profile_dimensions_fingerprint(&visual),
+            provenance: profile.provenance.clone(),
+            scope: PhysicalProfileAdmissionScope::GeometryOnly,
+        });
+        commit_commands(&mut document, "admit-physical-profile", vec![
+            Command::StructuralConfigurator(StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { building, foundation_groups }),
+        ]);
+        assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+        document.undo().unwrap().unwrap();
+        assert_eq!(document.configured_analytical_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
+        assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+        assert!(!document.geo_foundation_load_is_current(&binding).unwrap());
+        assert_eq!(document.structural_configurator().snapshot(id), Some(&archive));
+        let reopened = Document::from_json_str(&document.to_json_string().unwrap()).unwrap();
+        assert_eq!(reopened.configured_analytical_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
+        assert_eq!(reopened.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
+        document.redo().unwrap().unwrap();
+        assert_eq!(document.configured_snapshot_status(id), Some(EngineeringSnapshotStatus::Stale));
     }
 
     #[test]
@@ -361,5 +492,6 @@ mod tests {
         reopened.undo().unwrap().unwrap();
         assert_eq!(reopened.geo_foundation_snapshot_status(id), Some(EngineeringSnapshotStatus::Current));
         assert_eq!(reopened.structural_configurator().snapshot_status(configured_id), Some(EngineeringSnapshotStatus::Current));
+
     }
 }

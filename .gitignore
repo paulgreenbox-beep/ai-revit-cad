@@ -1,10 +1,16 @@
 # Public source only; all generated state stays local.
 /target/
 **/target/
+/tools/dwg-worker/bin/
+/tools/dwg-worker/obj/
+/tools/dwg-worker-test/bin/
+/tools/dwg-worker-test/obj/
 /artifacts/
 /reports/
 /verification/
 /runtime/
+/.cad-interop/
+/drawing-sheets.pdf
 /.deps/
 /.codex/
 /.agents/

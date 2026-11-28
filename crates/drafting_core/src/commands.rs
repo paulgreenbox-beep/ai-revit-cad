@@ -1126,7 +1126,28 @@ fn validate_ids(ids: &[DraftEntityId]) -> DraftResult<()> {
 }
 fn validate_import_batch(batch: &ImportBatch) -> DraftResult<()> {
     batch.source.validate()?;
-    if batch.entities.is_empty()
+    let is_model_region = batch.source.report["backend"] == "acadsharp"
+        && batch.source.report["space_kind"] == "model"
+        && batch.source.report["model_region"].is_object();
+    let has_imported_text = is_model_region && batch.source.report["model_region_labels_v1"].as_array().is_some_and(|labels| {
+            !labels.is_empty() && labels.len() <= 512 && labels.iter().all(|value| {
+                serde_json::from_value::<ImportedModelText>(value.clone()).is_ok_and(|label| {
+                    label.anchor_m.is_finite() && label.height_m.is_finite() && label.height_m > 0.0
+                        && label.rotation_rad.is_finite() && !label.text.trim().is_empty()
+                        && label.text.len() <= 4096 && validate_name(&label.layer_name).is_ok()
+                })
+            })
+        });
+    let has_imported_fills = is_model_region && batch.source.report["model_region_fills_v1"].as_array().is_some_and(|fills| {
+        !fills.is_empty() && fills.len() <= 2048 && fills.iter().all(|fill| {
+            fill["points_m"].as_array().is_some_and(|points| {
+                (3..=4).contains(&points.len()) && points.iter().all(|point| {
+                    point["x"].as_f64().zip(point["y"].as_f64()).is_some_and(|(x,y)| x.is_finite() && y.is_finite())
+                })
+            }) && fill["layer_name"].as_str().is_some_and(|name|validate_name(name).is_ok())
+        })
+    });
+    if (batch.entities.is_empty() && !has_imported_text && !has_imported_fills)
         || batch.entities.len() > MAX_DOCUMENT_ENTITIES
         || batch.layers.len() > MAX_LAYERS
     {

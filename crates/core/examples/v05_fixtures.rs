@@ -169,6 +169,7 @@ fn mixed(root: &Path, files: &mut Vec<Value>) -> Result<Value> {
             element_ids: vec![wall_id],
             elevation_m: Some(1.),
             coordinate_system: DraftCoordinateSystem::Xy,
+            model_view: None,
         },
     }));
     let analytic = apply(&mut document, "fixtures-analytic-and-reference", commands)?;

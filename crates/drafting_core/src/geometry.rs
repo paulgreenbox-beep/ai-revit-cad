@@ -473,6 +473,29 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     (sum, error)
 }
 
+/// Compensated support-line coordinates used by analytic editing. Reuse the
+/// same two-part differences as picking so a small centre displacement is
+/// retained when the line endpoints are far from the curve.
+pub(crate) fn line_projection_frame(
+    start: Point2,
+    end: Point2,
+    point: Point2,
+) -> (Point2, f64, f64, f64) {
+    let dx = DoubleDouble::difference(end.x, start.x);
+    let dy = DoubleDouble::difference(end.y, start.y);
+    let length = dx.value().hypot(dy.value());
+    let unit = Point2::new(dx.value() / length, dy.value() / length);
+    let rx = DoubleDouble::difference(point.x, start.x);
+    let ry = DoubleDouble::difference(point.y, start.y);
+    let along = DoubleDouble::product(rx, unit.x)
+        .add(DoubleDouble::product(ry, unit.y))
+        .value();
+    let perpendicular = DoubleDouble::product(rx, unit.y)
+        .sub(DoubleDouble::product(ry, unit.x))
+        .value();
+    (unit, length, along, perpendicular)
+}
+
 fn query_minus_world_point(origin: Point2, query: Point2, world: Point2) -> (DoubleDouble, DoubleDouble) {
     (
         DoubleDouble::difference(origin.x, world.x).add(DoubleDouble::from(query.x)),

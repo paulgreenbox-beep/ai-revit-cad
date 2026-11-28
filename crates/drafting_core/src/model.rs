@@ -139,6 +139,63 @@ pub struct ImportAsset {
     pub id: ImportAssetId,
     pub source: ImportSourceSpec,
 }
+
+/// Display-only annotation from a bounded CAD Model Space import. Its source
+/// handle belongs to the import asset. Coordinates use drawing metres.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedModelText {
+    pub source_handle: String,
+    /// INSERT instance handles followed by the original entity handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    pub layer_name: String,
+    pub anchor_m: Point2,
+    pub height_m: f64,
+    pub rotation_rad: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<ImportedModelFont>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_text_source_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute_legacy_text: Option<String>,
+    /// Zero-based table cell indices, when the original entity is a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_row: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_column: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub affine_approximate: bool,
+    pub horizontal: ModelTextHorizontal,
+    pub vertical: ModelTextVertical,
+}
+
+/// Source font identifiers for display-only CAD text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedModelFont {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub big_font: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTextHorizontal { Left, Center, Right }
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTextVertical { Baseline, Bottom, Middle, Top }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftDrawing {

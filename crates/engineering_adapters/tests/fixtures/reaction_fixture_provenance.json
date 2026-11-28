@@ -1,0 +1,32 @@
+{
+  "purpose": "Gate 2.3 source-bound reaction-ledger integration fixture; copied without JSON numeric reserialization",
+  "source": {
+    "path": "baseline-structural-analysis.native.json",
+    "sha256": "99f1d386eed1c2707c92dacd404a8a6f7826f353c2dd73c2e2bd8931a209e49b",
+    "json_pointer": "/document/structural_configurator/snapshots/4",
+    "extraction": "System.Text.Json.JsonDocument.Parse; JsonElement.GetRawText()",
+    "path_scope": "Original synthetic run, archived outside the source distribution"
+  },
+  "fixture": {
+    "path": "crates/engineering_adapters/tests/fixtures/reaction_baseline_snapshot.json",
+    "sha256": "e3bea31ea1ae556dd92d460a14db88d5d172309c512a1ac3b0964785e226e2e2",
+    "root": "one archived ConfiguratorAnalysisSnapshot"
+  },
+  "observations": {
+    "request": "WHOLE_BUILDING",
+    "scope": [
+      "A",
+      "B"
+    ],
+    "reaction_count": 9,
+    "foundation_group_id": "1",
+    "foundation_group_sections": [
+      "A",
+      "B"
+    ]
+  },
+  "limits": [
+    "Frozen result covers only the whole A+B scope; it cannot support a positive A-only/AB-partial result-binding test.",
+    "Source is a synthetic baseline, not production acceptance evidence."
+  ]
+}

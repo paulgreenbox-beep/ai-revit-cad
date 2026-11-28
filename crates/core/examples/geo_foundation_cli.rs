@@ -347,7 +347,7 @@ fn revision(document: &Document) -> Result<u64> {
 }
 fn summary(document: &Document) -> Result<Value> {
     let states:Vec<_>=document.geo_foundation().snapshots().map(|(id,s)|json!({"id":id,"content_fingerprint":s.content_fingerprint,"status":document.geo_foundation_snapshot_status(id),"ground_status":document.geo_foundation().ground_snapshot_status(id)})).collect();
-    let structural:Vec<_>=document.structural_configurator().snapshots().map(|(id,s)|json!({"id":id,"content_fingerprint":s.content_fingerprint,"status":document.structural_configurator().snapshot_status(id)})).collect();
+    let structural:Vec<_>=document.structural_configurator().snapshots().map(|(id,s)|json!({"id":id,"content_fingerprint":s.content_fingerprint,"status":document.configured_snapshot_status(id)})).collect();
     let records = &document.geo_state().records;
     Ok(
         json!({"document_uuid":document.document_uuid,"revision":revision(document)?,

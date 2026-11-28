@@ -306,7 +306,7 @@ fn add_mixed_drafting(document:&mut Document,count:usize,label:&str,walls:&[Elem
         // referenced and correctly produce no intersection at this elevation.
         commands.push(Command::Draft(DraftCommand::CreateViewDefinition {drawing_id:drawing,
             name:"Explicit BIM ElementId XY mesh section Z=1m".into(),source:DraftSourceReference {
-                element_ids:walls.to_vec(),elevation_m:Some(1.),coordinate_system:DraftCoordinateSystem::Xy,
+                element_ids:walls.to_vec(),elevation_m:Some(1.),coordinate_system:DraftCoordinateSystem::Xy,model_view:None,
             }}));
     }
     let created=apply(document,&format!("{label}-analytic-entities-and-reference"),commands)?;

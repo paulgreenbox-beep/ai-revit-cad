@@ -1,0 +1,27 @@
+[package]
+name = "ai_revit_direct"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bounded headless CAD commands, collision diagnostics and CPU rendering"
+
+[[bin]]
+name = "ai-revit-direct"
+path = "src/main.rs"
+
+[dependencies]
+km_joint_core.workspace = true
+ai_revit_core.workspace = true
+ai_revit_geometry.workspace = true
+cad_command_core = { path = "../cad_command_core" }
+cad_scene_core = { path = "../cad_scene_core" }
+cad_render_core = { path = "../cad_render_core" }
+clash_core = { path = "../clash_core" }
+structural_configurator.workspace = true
+drafting_core.workspace = true
+viewer_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+png.workspace = true
+serde_ignored = "=0.1.14"

@@ -1,0 +1,22 @@
+{
+  "date": "2026-11-12",
+  "scope": "DWG backend dependency delta",
+  "applicationLicense": "MIT",
+  "targetFramework": "net10.0",
+  "package": {
+    "name": "ACadSharp",
+    "version": "3.8.35",
+    "license": "MIT",
+    "licenseSource": "https://github.com/DomCR/ACadSharp/blob/v3.8.35/LICENSE",
+    "download": "https://api.nuget.org/v3-flatcontainer/acadsharp/3.8.35/acadsharp.3.8.35.nupkg",
+    "sha512": "b47ee163d6a10370d04e786293f73f7e937e5d46c861b916434fada3298e96ee75136b5cc93d5b5f658aabaa0b8b824a6e4769d4b902eb7525314d815bdc7317",
+    "assembly": "lib/net10.0/ACadSharp.dll",
+    "assemblySha256": "3bc9666cb70c0ae974dee18fc3a0273756e60700e8aba9d59607cce28f1b004a",
+    "transitiveNuGetPackages": []
+  },
+  "cargoLockSha256": "e75bb9966a15d1c9c8c4af5ae3ad6ba3623ef62de5b7ca84b82d72d7e7887870",
+  "cargoRegistryPackagesAdded": [],
+  "runtime": "External Microsoft .NET 10 runtime, supplied separately",
+  "runtimeThirdPartyNotices": "https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT",
+  "productionDwgWriter": false
+}

@@ -14,6 +14,7 @@ impl App {
     }
 
     pub(super) fn refresh_scene_incremental(&mut self, cx: &mut Cx, fit: bool) {
+        self.cad_solid_before_base_scene_refresh(cx);
         self.show_opening_volumes = self.geometry_cache.show_opening_volumes();
         let widget = self.viewport_widget(cx);
         let Some(document) = self.document.as_ref() else {
@@ -37,8 +38,10 @@ impl App {
             .filter(|id| viewer.scene().get(id.get()).is_some())
             .map(ElementId::get);
         let _ = viewer.select(selected, false);
+        viewport.retire_removed_geometry(cx);
         viewport.redraw(cx);
         drop(viewport);
+        self.cad_solid_after_base_scene_refresh(cx);
         let failure_count = self.geometry_cache.geometry_errors().count()
             + self.geometry_cache.resolution_errors().count();
         self.set_status(

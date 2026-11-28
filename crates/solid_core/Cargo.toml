@@ -1,0 +1,20 @@
+[package]
+name = "solid_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Persistent parametric solid recipes and a real OCCT BRep backend"
+
+[features]
+default = []
+occt = ["dep:cxx", "dep:cxx-build"]
+
+[dependencies]
+serde.workspace = true
+cxx = { version = "=1.0.205", optional = true }
+
+[build-dependencies]
+cxx-build = { version = "=1.0.205", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

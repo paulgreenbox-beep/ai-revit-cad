@@ -77,6 +77,12 @@ pub struct PropertyChange {
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TransactionDelta {
+    #[serde(default, skip_serializing_if = "CadModelDelta::is_empty")]
+    pub cad_model: CadModelDelta,
+    #[serde(default, skip_serializing_if = "JointDelta::is_empty")]
+    pub joints: JointDelta,
+    #[serde(default, skip_serializing_if = "SheetDelta::is_empty")]
+    pub sheets: SheetDelta,
     #[serde(default, skip_serializing_if = "GeoFoundationDelta::is_empty")]
     pub geo_foundation: GeoFoundationDelta,
     #[serde(default, skip_serializing_if = "FoundationStructuralDelta::is_empty")]
@@ -256,6 +262,9 @@ impl Document {
             foundation_structural: diff.foundation_structural,
             structural_configurator: diff.structural_configurator,
             geo_foundation: diff.geo_foundation,
+            cad_model: diff.cad_model,
+            sheets: diff.sheets,
+            joints: diff.joints,
             created_elements: diff.created,
             updated_elements: diff.modified,
             deleted_elements: diff.deleted,
@@ -490,9 +499,24 @@ impl Document {
                 _ => {}
             }
         }
+        d.joints = joints::summarize_joints(changes);
         d.structural_configurator = configured_building::summarize_configurator(changes);
         d.geo_foundation = geo_foundation::summarize_geo_foundation(changes);
+        d.cad_model = cad_model::summarize_cad_model(&self.cad_model, changes);
+        d.sheets = sheets::summarize_sheets(changes);
         geo_foundation::add_geo_load_status_effects(&mut d.geo_foundation, &self.geo_foundation, changes);
+        if changes.iter().any(|change| matches!(change, Change::Joints { .. })) {
+            // A physical edit stales every older configured binding, including
+            // when no analytical axis or configurator input changed.
+            d.structural_configurator.affected_snapshots.extend(
+                self.structural_configurator.snapshots().map(|(id, _)| id));
+            d.structural_configurator.affected_snapshots.sort();
+            d.structural_configurator.affected_snapshots.dedup();
+            d.geo_foundation.affected_snapshots.extend(self.geo_foundation.snapshots()
+                .filter_map(|(id, snapshot)| matches!(snapshot.input.load_binding, GeoFoundationLoadBinding::Configured { .. }).then_some(id)));
+            d.geo_foundation.affected_snapshots.sort();
+            d.geo_foundation.affected_snapshots.dedup();
+        }
         d.foundation_structural = foundation_structural::summarize_foundation_structural(changes);
         d.drafting = summarize_drafting(changes);
         d.engineering = engineering::summarize_engineering(

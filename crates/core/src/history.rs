@@ -161,6 +161,9 @@ impl Document {
                 current.validate_foundation_structural()?;
                 current.validate_configurator()?;
                 current.validate_geo_foundation()?;
+                current.validate_cad_model()?;
+                current.validate_sheets()?;
+                current.validate_joints()?;
                 let canonical = current.make_delta(
                     delta.summary.revision_before,
                     &delta.changes,
@@ -193,6 +196,9 @@ impl Document {
                     current.foundation_structural = state.foundation_structural.clone().unwrap_or_default();
                     current.structural_configurator = state.structural_configurator.clone().unwrap_or_default();
                     current.geo_foundation = state.geo_foundation.clone().unwrap_or_default();
+                    current.cad_model = state.cad_model.clone().unwrap_or_default();
+                    current.sheets = state.sheets.clone().unwrap_or_default();
+                    current.joints = state.joints.clone().unwrap_or_default();
                     current.relationships = state
                         .relationship_records
                         .clone()
@@ -209,6 +215,9 @@ impl Document {
                     current.validate_foundation_structural()?;
                 current.validate_configurator()?;
                     current.validate_geo_foundation()?;
+                    current.validate_cad_model()?;
+                current.validate_sheets()?;
+                    current.validate_joints()?;
                     Some(current)
                 } else {
                     None
@@ -310,6 +319,9 @@ impl Document {
     }
     fn validate_change_before(&self, change: &Change) -> Result<(), CoreError> {
         let matches = match change {
+            Change::Joints { before, .. } => &self.joints == before,
+            Change::CadModel { before, .. } => &self.cad_model == before,
+            Change::Sheets { before, .. } => &self.sheets == before,
             Change::GeoFoundation { before, .. } => &self.geo_foundation == before,
             Change::StructuralConfigurator { before, .. } => &self.structural_configurator == before,
             Change::FoundationStructural { before, .. } => &self.foundation_structural == before,
@@ -349,6 +361,9 @@ impl Document {
             self.revision_state()?
         } else {
             let mut expected = RevisionState {
+                cad_model: cad_model::cad_model_projection(&self.cad_model, Some(changes)),
+                joints: joints::joints_projection(&self.joints, Some(changes)),
+                sheets: sheets::sheets_projection(&self.sheets, Some(changes)),
                 geo_foundation: geo_foundation::geo_foundation_projection(&self.geo_foundation, Some(changes)),
                 structural_configurator: configured_building::configurator_projection(&self.structural_configurator, Some(changes)),
                 foundation_structural: foundation_structural::foundation_structural_projection(&self.foundation_structural, Some(changes)),
@@ -405,6 +420,9 @@ impl Document {
             expected
         };
         if state.elements != expected.elements
+            || state.cad_model != expected.cad_model
+            || state.joints != expected.joints
+            || state.sheets != expected.sheets
             || state.geo_foundation != expected.geo_foundation
             || state.structural_configurator != expected.structural_configurator
             || state.foundation_structural != expected.foundation_structural
@@ -587,6 +605,9 @@ impl Document {
                 false,
             );
             let mut state = RevisionState {
+                cad_model: cad_model::cad_model_projection(&self.cad_model, Some(changes)),
+                joints: joints::joints_projection(&self.joints, Some(changes)),
+                sheets: sheets::sheets_projection(&self.sheets, Some(changes)),
                 geo_foundation: geo_foundation::geo_foundation_projection(&self.geo_foundation, Some(changes)),
                 structural_configurator: configured_building::configurator_projection(&self.structural_configurator, Some(changes)),
                 foundation_structural: foundation_structural::foundation_structural_projection(&self.foundation_structural, Some(changes)),
@@ -725,6 +746,9 @@ impl Document {
             }
             for c in &d.changes {
                 match c {
+                    Change::Joints { after, .. } => state.joints = if after.is_empty() { None } else { Some(after.clone()) },
+                    Change::CadModel { after, .. } => state.cad_model = if after.is_empty() { None } else { Some(after.clone()) },
+                    Change::Sheets { after, .. } => state.sheets = if after.is_empty() { None } else { Some(after.clone()) },
                     Change::GeoFoundation { after, .. } => state.geo_foundation = if after.is_empty() { None } else { Some(after.clone()) },
                     Change::StructuralConfigurator { after, .. } => state.structural_configurator = if after.is_empty() { None } else { Some(after.clone()) },
                     Change::FoundationStructural { after, .. } => state.foundation_structural = if after.is_empty() { None } else { Some(after.clone()) },
@@ -917,6 +941,9 @@ impl Document {
         d.foundation_structural = state.foundation_structural.clone().unwrap_or_default();
         d.structural_configurator = state.structural_configurator.clone().unwrap_or_default();
         d.geo_foundation = state.geo_foundation.clone().unwrap_or_default();
+        d.joints = state.joints.clone().unwrap_or_default();
+        d.cad_model = state.cad_model.clone().unwrap_or_default();
+        d.sheets = state.sheets.clone().unwrap_or_default();
         d.relationships = state
             .relationship_records
             .clone()
@@ -1065,6 +1092,9 @@ impl Document {
         result.foundation_structural = self.foundation_structural_diff(from, to)?;
         result.structural_configurator = self.configurator_diff(from, to)?;
         result.geo_foundation = self.geo_foundation_diff(from, to)?;
+        result.joints = self.joints_diff(from, to)?;
+        result.cad_model = self.cad_model_diff(from, to)?;
+        result.sheets = self.sheets_diff(from, to)?;
         Ok(result)
     }
     fn historical_element(

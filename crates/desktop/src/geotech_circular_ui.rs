@@ -4651,7 +4651,7 @@ fn candidate_can_apply(r: &SearchResultV1, c: &CandidateSummary) -> bool {
         })
         && [&c.fellenius, &c.bishop].iter().all(|m| {
             m.accepted_factor.is_some_and(|f| f.is_finite() && f > 0.0)
-                && m.selected_family_eligibility.state == CheckState::Passed
+                && m.selected_family_eligibility.state == geotech_core::circular::CheckState::Passed
         })
 }
 fn overlay_result_eligible(result: &CircularSlopeResult, review: &ResultReview, config: &CircularAnalysisConfig) -> bool {
