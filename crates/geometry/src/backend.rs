@@ -1,6 +1,6 @@
 //! Derived geometry only: the backend never mutates the BIM document.
 use crate::*;
-use ai_revit_core::WallSpec;
+use ai_cad_core::WallSpec;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

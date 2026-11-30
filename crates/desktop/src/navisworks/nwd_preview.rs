@@ -2,7 +2,10 @@
 use crate::App;
 use crate::nwd_overlay::NwdOverlayWidgetRefExt;
 use crate::nwd_view_cube::{FaceDirection, ViewCubeAction, ViewCubeWidgetRefExt};
-use ai_revit_core::{Command as DocumentCommand, DraftCommand, DrawingId};
+use ai_cad_core::{
+    Command as DocumentCommand, Document, DraftCommand, DrawingId, ImportBatch, ImportEntity,
+    ImportLayer, ImportSourceSpec, UnitResolution,
+};
 use drafting_core::{DraftStyle, DrawingPlane, Geometry, Point2};
 use makepad_widgets::*;
 use serde::Deserialize;
@@ -16,6 +19,8 @@ use navisworks_bridge::{Availability, WorkerRun};
 const MAX_FRAME: u64 = 8 * 1024 * 1024;
 const FRAME_WIDTH: u32 = 1280;
 const FRAME_HEIGHT: u32 = 720;
+const MARKUP_FORMAT: &str = "nwd_xy_markup_v1";
+const MARKUP_LAYER: &str = "NWD XY";
 
 #[derive(Default)]
 pub(crate) struct NwdPreview {
@@ -71,6 +76,33 @@ struct ModelHit {
     class_name: Option<String>,
     index_path: Vec<i32>,
     point_m: [f64; 3],
+    method: Option<String>,
+    normal_world: Option<[f64; 3]>,
+}
+
+impl ModelHit {
+    fn is_section_surface(
+        &self,
+        section: SectionBounds,
+        xy_m: [f64; 2],
+        isolated: &[Vec<i32>],
+    ) -> bool {
+        self.method.as_deref() == Some("top-com-section-triangle")
+            && section.contains_surface_point(self.point_m)
+            && xy_m
+                .into_iter()
+                .zip(self.point_m)
+                .all(|(expected, actual)| (expected - actual).abs() <= 1e-7)
+            && !self.index_path.is_empty()
+            && self.index_path.iter().all(|segment| *segment >= 0)
+            && (isolated.is_empty()
+                || isolated
+                    .iter()
+                    .any(|ancestor| self.index_path.starts_with(ancestor)))
+            && self.normal_world.is_some_and(|normal| {
+                (normal.into_iter().map(|n| n * n).sum::<f64>() - 1.0).abs() <= 1e-6
+            })
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -116,10 +148,96 @@ impl PlanCalibration {
             (self.origin_px[1] + x * self.x_px[1] + y * self.y_px[1]) / f64::from(FRAME_HEIGHT),
         ]
     }
+
+    fn verify_section_ray(self, uv: [f64; 2]) -> Option<[f64; 2]> {
+        if self.projection_error_px > 2.0 {
+            return None;
+        }
+        let [x, y] = pick_pixel(uv);
+        self.world_at([
+            (f64::from(x) + 0.5) / f64::from(FRAME_WIDTH),
+            (f64::from(y) + 0.5) / f64::from(FRAME_HEIGHT),
+        ])
+    }
+}
+
+fn pick_pixel([x, y]: [f64; 2]) -> [u32; 2] {
+    [
+        ((x * f64::from(FRAME_WIDTH)) as u32).min(FRAME_WIDTH - 1),
+        ((y * f64::from(FRAME_HEIGHT)) as u32).min(FRAME_HEIGHT - 1),
+    ]
 }
 
 fn drawing_name(hash: &str) -> String {
     format!("NWD XY {hash}")
+}
+
+#[derive(Clone, Copy)]
+enum MarkupDrawing {
+    Bound(DrawingId),
+    Legacy(DrawingId),
+}
+
+impl MarkupDrawing {
+    fn id(self) -> DrawingId {
+        match self {
+            Self::Bound(id) | Self::Legacy(id) => id,
+        }
+    }
+}
+
+fn find_markup_drawing(document: &Document, hash: &str) -> Result<Option<MarkupDrawing>, String> {
+    let mut bound = None;
+    let mut legacy = None;
+    let legacy_name = drawing_name(hash);
+    for drawing in document.drawings().values().filter(|drawing| drawing.plane == DrawingPlane::default()) {
+        let mut bindings = drawing.import_sources.values().filter(|asset| {
+            asset.source.report.get("format").and_then(|format| format.as_str()) == Some(MARKUP_FORMAT)
+        }).peekable();
+        if bindings.peek().is_some() {
+            if bindings.any(|asset| asset.source.sha256.eq_ignore_ascii_case(hash))
+                && bound.replace(MarkupDrawing::Bound(drawing.id)).is_some()
+            {
+                return Err("Несколько чертежей привязаны к этой модели NWD.".into());
+            }
+        } else if drawing.name == legacy_name {
+            legacy.get_or_insert(MarkupDrawing::Legacy(drawing.id));
+        }
+    }
+    Ok(bound.or(legacy))
+}
+
+fn markup_batch(drawing_id: DrawingId, hash: &str, geometry: Geometry) -> ImportBatch {
+    ImportBatch {
+        drawing_id,
+        source: ImportSourceSpec {
+            name: "Navisworks NWD XY".into(),
+            sha256: hash.to_ascii_lowercase(),
+            unit_resolution: UnitResolution {
+                declared_unit: None,
+                resolved_unit: "metre".into(),
+                scale_to_m: 1.0,
+                decision_source: "verified_nwd_plan_calibration".into(),
+            },
+            report: serde_json::json!({
+                "format": MARKUP_FORMAT,
+                "coordinate_system": "world_xy",
+                "geometry_origin": "user_authored_markup"
+            }),
+        },
+        layers: vec![ImportLayer {
+            name: MARKUP_LAYER.into(),
+            visible: true,
+            locked: false,
+            style: DraftStyle::default(),
+        }],
+        entities: vec![ImportEntity {
+            geometry,
+            layer_name: MARKUP_LAYER.into(),
+            style: DraftStyle::default(),
+            source_handle: None,
+        }],
+    }
 }
 
 fn tray_name(key: &str) -> &str {
@@ -188,18 +306,9 @@ impl RenderJob {
                 .arg(source)
                 .arg(output)
                 .args(["hidden-view", camera, filter]);
-            if let Some([x, y]) = pick {
-                command
-                    .arg(
-                        ((x * f64::from(FRAME_WIDTH)) as u32)
-                            .min(FRAME_WIDTH - 1)
-                            .to_string(),
-                    )
-                    .arg(
-                        ((y * f64::from(FRAME_HEIGHT)) as u32)
-                            .min(FRAME_HEIGHT - 1)
-                            .to_string(),
-                    );
+            if let Some(uv) = pick {
+                let [x, y] = pick_pixel(uv);
+                command.arg(x.to_string()).arg(y.to_string());
             }
             if let Some(section) = section {
                 command.args(["--section", &section.argument()]);
@@ -270,6 +379,22 @@ impl RenderJob {
                 {
                     return Err(unavailable.message("Кадр NWD не соответствует запрошенному виду."));
                 }
+                if let (Some(section), Some(uv)) = (self.section, self.pick) {
+                    let xy_m = frame
+                        .plan
+                        .and_then(|plan| plan.verify_section_ray(uv))
+                        .ok_or_else(|| {
+                            unavailable.message("Привязка секущего вида не подтверждена.")
+                        })?;
+                    if frame
+                        .pick
+                        .as_ref()
+                        .is_some_and(|hit| !hit.is_section_surface(section, xy_m, &self.isolated))
+                    {
+                        return Err(unavailable
+                            .message("Координаты или нормаль грани NWD не подтверждены."));
+                    }
+                }
                 Ok(Some((png, frame)))
             }
             Some(status) => {
@@ -319,7 +444,7 @@ impl App {
             return false;
         }
         if self.ui.button(cx, ids!(nwd_back)).clicked(actions) {
-            self.set_nwd_preview_visible(cx, false);
+            self.close_nwd_preview(cx);
             return true;
         }
         if self
@@ -403,10 +528,6 @@ impl App {
                 self.set_nwd_item(cx, "Линия в плоскости XY. Укажите первую точку.");
             }
         } else if self.ui.button(cx, ids!(nwd_pick_tool)).clicked(actions) {
-            if self.nwd_preview.section.is_some() {
-                self.set_nwd_item(cx, "В секущем боксе выбирайте объекты через дерево модели.");
-                return true;
-            }
             self.nwd_preview.tool = NwdTool::Pick;
             self.nwd_preview.start_point = None;
             self.nwd_preview.pick_marker = None;
@@ -414,24 +535,22 @@ impl App {
             if camera != "top" {
                 self.start_nwd_request(cx, "top", &filter, None);
             } else {
-                self.set_nwd_item(cx, "Укажите лоток на виде сверху.");
+                self.set_nwd_item(cx, self.nwd_pick_instruction());
             }
         } else if self.ui.button(cx, ids!(nwd_open_markup)).clicked(actions) {
-            if let Some(id) = self
+            let drawing = self
                 .nwd_preview
                 .frame
                 .as_ref()
-                .and_then(|frame| self.nwd_drawing(&frame.input_sha256))
-            {
-                self.set_nwd_preview_visible(cx, false);
-                if let Err(error) = self
-                    .set_workspace(cx, "2d")
-                    .and_then(|_| self.activate_drawing(cx, id))
-                {
-                    self.set_status(cx, &error);
+                .map_or(Ok(None), |frame| self.nwd_drawing(&frame.input_sha256));
+            match drawing {
+                Ok(Some(id)) => {
+                    if let Err(error) = self.activate_drawing(cx, id) {
+                        self.set_status(cx, &error);
+                    }
                 }
-            } else {
-                self.set_nwd_item(cx, "Сначала постройте линию XY.");
+                Ok(None) => self.set_nwd_item(cx, "Сначала постройте линию XY."),
+                Err(error) => self.set_nwd_item(cx, &error),
             }
         } else if let Some(uv) = self
             .ui
@@ -462,6 +581,9 @@ impl App {
     }
 
     fn set_nwd_preview_visible(&mut self, cx: &mut Cx, visible: bool) {
+        if visible != self.nwd_preview_is_visible() {
+            self.sheets_fence_nwd_presentation(cx);
+        }
         let main = [
             ids!(file_toolbar),
             ids!(model_toolbar),
@@ -556,6 +678,9 @@ impl App {
     }
 
     pub(crate) fn poll_nwd_preview(&mut self, cx: &mut Cx) {
+        if !self.nwd_preview_is_visible() {
+            return;
+        }
         self.poll_nwd_navigation(cx);
         let Some(job) = self.nwd_preview.job.as_mut() else {
             return;
@@ -628,16 +753,24 @@ impl App {
                             .map(tray_name)
                             .unwrap_or("Другой слой");
                         let [x, y, z] = item.point_m;
-                        self.set_nwd_item(
-                            cx,
-                            &format!(
-                                "{layer} · {name} · X {x:.3}  Y {y:.3}  Z {z:.3} м · {:?}",
-                                item.index_path
-                            ),
+                        let mut text = format!(
+                            "{layer} · {name} · X {x:.3}  Y {y:.3}  Z {z:.3} м · {:?}",
+                            item.index_path
                         );
+                        if let Some([nx, ny, nz]) = item.normal_world {
+                            text.push_str(&format!(" · Нормаль [{nx:.3}, {ny:.3}, {nz:.3}]"));
+                        }
+                        self.set_nwd_item(cx, &text);
                     } else {
                         self.nwd_preview.pick_marker = None;
-                        self.set_nwd_item(cx, "Под курсором нет элемента.");
+                        self.set_nwd_item(
+                            cx,
+                            if self.nwd_preview.section.is_some() {
+                                "На луче в пределах сечения нет грани в проверенных ветвях."
+                            } else {
+                                "Под курсором нет элемента."
+                            },
+                        );
                     }
                 } else if self.nwd_preview.tool == NwdTool::Line && frame.plan.is_some() {
                     self.set_nwd_item(cx, "Линия в плоскости XY. Укажите первую точку.");
@@ -651,7 +784,7 @@ impl App {
                     };
                     self.set_nwd_item(cx, instruction);
                 } else if self.nwd_preview.tool == NwdTool::Pick && frame.plan.is_some() {
-                    self.set_nwd_item(cx, "Укажите лоток на виде сверху.");
+                    self.set_nwd_item(cx, self.nwd_pick_instruction());
                 }
                 self.nwd_preview.frame = Some(frame);
                 Availability::Connected.message(text)
@@ -668,14 +801,21 @@ impl App {
         self.ui.label(cx, ids!(nwd_item)).set_text(cx, text);
     }
 
-    fn nwd_drawing(&self, hash: &str) -> Option<DrawingId> {
-        let title = drawing_name(hash);
-        self.document
-            .as_ref()?
-            .drawings()
-            .values()
-            .find(|drawing| drawing.name == title && drawing.plane == DrawingPlane::default())
-            .map(|drawing| drawing.id)
+    fn nwd_pick_instruction(&self) -> &'static str {
+        if self.nwd_preview.section.is_none() {
+            "Укажите лоток на виде сверху."
+        } else if self.nwd_preview.isolated.is_empty() {
+            "Укажите грань лотка сверху. Для других объектов сначала изолируйте ветвь в дереве."
+        } else {
+            "Укажите грань в изолированных ветвях на виде сверху."
+        }
+    }
+
+    fn nwd_drawing(&self, hash: &str) -> Result<Option<DrawingId>, String> {
+        let Some(document) = &self.document else {
+            return Ok(None);
+        };
+        Ok(find_markup_drawing(document, hash)?.map(MarkupDrawing::id))
     }
 
     fn draw_nwd_line(&mut self, cx: &mut Cx, uv: [f64; 2]) {
@@ -727,50 +867,57 @@ impl App {
         start: [f64; 2],
         end: [f64; 2],
     ) -> Result<(), String> {
-        let existing = self.nwd_drawing(hash);
-        let create_id = self.next_command_id("nwd-xy-drawing");
         let line_id = self.next_command_id("nwd-xy-line");
         let document = self.document.as_mut().ok_or("Нет открытого проекта.")?;
-        let drawing_id = if let Some(id) = existing {
-            id
-        } else {
-            let mut transaction = document.begin_transaction(create_id, document.revision());
-            transaction.push(DocumentCommand::Draft(DraftCommand::CreateDrawing {
-                name: drawing_name(hash),
-                plane: DrawingPlane::default(),
-            }));
-            let receipt = document
-                .commit(transaction)
-                .map_err(|error| error.to_string())?;
-            *receipt
-                .created_drawings
-                .first()
-                .ok_or("Не удалось создать чертёж NWD.")?
+        let geometry = Geometry::Line {
+            start: Point2::new(start[0], start[1]),
+            end: Point2::new(end[0], end[1]),
         };
+        let Some(existing) = find_markup_drawing(document, hash)? else {
+            return document.commit_import_as_new_drawing(
+                line_id,
+                drawing_name(hash),
+                DrawingPlane::default(),
+                |drawing_id| markup_batch(drawing_id, hash, geometry),
+            ).map(|_| ()).map_err(|error| error.to_string());
+        };
+        let drawing_id = existing.id();
         let layer_id = document
             .drawing(drawing_id)
             .and_then(|drawing| {
                 drawing
                     .layers
                     .values()
-                    .find(|layer| layer.visible && !layer.locked)
+                    .filter(|layer| layer.visible && !layer.locked)
+                    .min_by_key(|layer| layer.name != MARKUP_LAYER)
             })
             .map(|layer| layer.id)
             .ok_or("В чертеже NWD нет доступного слоя.")?;
-        let mut transaction = document.begin_transaction(line_id, document.revision());
-        transaction.push(DocumentCommand::Draft(DraftCommand::CreateDraftEntity {
-            drawing_id,
-            layer_id,
-            geometry: Geometry::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
+        let operation = match existing {
+            MarkupDrawing::Legacy(_) => DraftCommand::ImportDraftingEntities {
+                batch: markup_batch(drawing_id, hash, geometry),
             },
-            style: DraftStyle::default(),
-        }));
+            MarkupDrawing::Bound(_) => DraftCommand::CreateDraftEntity {
+                drawing_id,
+                layer_id,
+                geometry,
+                style: DraftStyle::default(),
+            },
+        };
+        let mut transaction = document.begin_transaction(line_id, document.revision());
+        transaction.push(DocumentCommand::Draft(operation));
         document
             .commit(transaction)
             .map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    pub(crate) fn refresh_nwd_markup_after_document_change(&mut self, cx: &mut Cx) {
+        if !self.nwd_preview_is_visible() || self.nwd_preview.frame.is_none() {
+            return;
+        }
+        self.nwd_preview.start_point = None;
+        self.sync_nwd_overlay(cx);
     }
 
     fn sync_nwd_overlay(&self, cx: &mut Cx) {
@@ -785,6 +932,8 @@ impl App {
             if let Some(plan) = frame.plan {
                 if let Some(drawing) = self
                     .nwd_drawing(&frame.input_sha256)
+                    .ok()
+                    .flatten()
                     .and_then(|id| self.document.as_ref()?.drawing(id))
                 {
                     for entity in drawing.entities.values() {
@@ -818,7 +967,9 @@ impl App {
         overlay.set_box_segments(cx, box_segments);
         overlay.set_input_enabled(
             cx,
-            frame.is_some() && self.nwd_preview.tool != NwdTool::View,
+            frame.is_some()
+                && self.nwd_preview.job.is_none()
+                && self.nwd_preview.tool != NwdTool::View,
         );
     }
 
@@ -860,4 +1011,100 @@ fn add_crosshair(segments: &mut Vec<[[f64; 2]; 2]>, [x, y]: [f64; 2]) {
     let dx = 6.0 / f64::from(FRAME_WIDTH);
     let dy = 6.0 / f64::from(FRAME_HEIGHT);
     segments.extend([[[x - dx, y], [x + dx, y]], [[x, y - dy], [x, y + dy]]]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_pick_requires_a_scoped_triangle_on_the_requested_ray() {
+        let box_bounds: SectionBounds = serde_json::from_value(serde_json::json!([
+            100690.0, 103712.0, 18.0, 100696.0, 103717.0, 19.0
+        ]))
+        .unwrap();
+        let calibration = PlanCalibration {
+            origin_m: [100693.0, 103714.5],
+            origin_px: [640.0, 360.0],
+            x_px: [36.0, 0.0],
+            y_px: [0.0, -36.0],
+            step_m: 0.36,
+            projection_error_px: 0.5,
+        };
+        let ray = calibration.verify_section_ray([0.5, 0.5]).unwrap();
+        assert!((ray[0] - 100693.005).abs() < 1e-9);
+        assert!((ray[1] - 103714.495).abs() < 1e-9);
+        let mut hit: ModelHit = serde_json::from_value(serde_json::json!({
+            "index_path": [10, 0, 0, 279, 0],
+            "method": "top-com-section-triangle",
+            "normal_world": [0.0, 0.0, 1.0],
+            "point_m": [ray[0], ray[1], 18.86]
+        }))
+        .unwrap();
+        let selected = [vec![10, 0, 0, 279]];
+        assert!(hit.is_section_surface(box_bounds, ray, &selected));
+        assert!(!hit.is_section_surface(box_bounds, ray, &[vec![10, 0, 0, 278]]));
+        assert!(!hit.is_section_surface(box_bounds, [ray[0] + 0.01, ray[1]], &selected));
+        hit.point_m[2] = 19.01;
+        assert!(!hit.is_section_surface(box_bounds, ray, &selected));
+        hit.point_m[2] = 18.86;
+        hit.normal_world = Some([0.0, 0.0, 0.0]);
+        assert!(!hit.is_section_surface(box_bounds, ray, &selected));
+        hit.normal_world = Some([0.0, 0.0, 1.0]);
+        hit.method = Some("top-com-triangle-edge-tolerance".into());
+        assert!(!hit.is_section_surface(box_bounds, ray, &selected));
+        let unverified = PlanCalibration {
+            projection_error_px: 3.0,
+            ..calibration
+        };
+        assert!(unverified.verify_section_ray([0.5, 0.5]).is_none());
+    }
+
+    #[test]
+    fn nwd_markup_binding_survives_rename_and_reopen() {
+        let mut document = Document::new("NWD markup binding test").unwrap();
+        let hash = "f".repeat(64);
+        let geometry = Geometry::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(1.0, 2.0),
+        };
+        let drawing_id = document.commit_import_as_new_drawing(
+            "nwd/create",
+            drawing_name(&hash),
+            DrawingPlane::default(),
+            |id| markup_batch(id, &hash, geometry),
+        ).unwrap().created_drawings[0];
+        let mut rename = document.begin_transaction("nwd/rename", document.revision());
+        rename.push(DocumentCommand::Draft(DraftCommand::RenameDrawing {
+            drawing_id,
+            name: "Renamed annotation".into(),
+        }));
+        document.commit(rename).unwrap();
+        let reopened = Document::from_json_str(&document.to_json_string().unwrap()).unwrap();
+        assert!(matches!(find_markup_drawing(&reopened, &hash).unwrap(), Some(MarkupDrawing::Bound(id)) if id == drawing_id));
+        assert!(find_markup_drawing(&reopened, &"a".repeat(64)).unwrap().is_none());
+    }
+
+    #[test]
+    fn nwd_markup_legacy_title_is_only_the_fallback_without_binding() {
+        let mut document = Document::new("NWD legacy markup test").unwrap();
+        let hash = "f".repeat(64);
+        let mut create = document.begin_transaction("nwd/create-legacy", document.revision());
+        create.push(DocumentCommand::Draft(DraftCommand::CreateDrawing {
+            name: drawing_name(&hash),
+            plane: DrawingPlane::default(),
+        }));
+        let drawing_id = document.commit(create).unwrap().created_drawings[0];
+        assert!(matches!(find_markup_drawing(&document, &hash).unwrap(), Some(MarkupDrawing::Legacy(id)) if id == drawing_id));
+
+        let mut append = document.begin_transaction("nwd/add-legacy-binding", document.revision());
+        append.push(DocumentCommand::Draft(DraftCommand::ImportDraftingEntities {
+            batch: markup_batch(drawing_id, &hash, Geometry::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(1.0, 0.0),
+            }),
+        }));
+        document.commit(append).unwrap();
+        assert!(matches!(find_markup_drawing(&document, &hash).unwrap(), Some(MarkupDrawing::Bound(id)) if id == drawing_id));
+    }
 }

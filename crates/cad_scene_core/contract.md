@@ -1,12 +1,11 @@
 # CAD Scene Core v1 — proposed stable integration contract
 
-Source root: `work/ai-revit-direct-render-001`. Pure Rust; no Makepad/GPU/LLM,
-no file I/O, second Document, solver, or mutation of Document/history.
+The module uses pure Rust geometry and reads the existing Document without mutating its history.
 CHEAPEST_VERIFICATION_PATH: Root L0 named tests, L1 cad_scene_core, then L3 CLI.
 
 ## Public entry points
 
-`build_scene(document: &ai_revit_core::Document, cache: &mut ai_revit_geometry::GeometryCache, options: &SceneBuildOptions) -> Result<BuiltScene, SceneError>`
+`build_scene(document: &ai_cad_core::Document, cache: &mut ai_cad_geometry::GeometryCache, options: &SceneBuildOptions) -> Result<BuiltScene, SceneError>`
 
 `build_document_scene` is an exact public alias with the same signature.
 
@@ -63,7 +62,7 @@ ObjectId and optional source_operation_id serialize as canonical decimal strings
 No IEEE-754/JavaScript number conversion is used for namespaced IDs.
 
 `SourceIdentity` is a tagged `domain` enum with stable source IDs:
-- `Bim { element_id: ai_revit_core::ElementId }`
+- `Bim { element_id: ai_cad_core::ElementId }`
 - `Structural { building_id: SemanticId, kind: StructuralSourceKind, semantic_id: SemanticId }`
 - `Geo { model_id: GroundModelId, kind: GeoSourceKind, record_ids: BTreeMap<String,String> }`
 - `Foundation { foundation_id: String, origin: FoundationOrigin }`

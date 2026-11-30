@@ -2,7 +2,7 @@
 use crate::backend::{hosted_error, mesh_quantities};
 use crate::planar::{PlanarRegion, subtract_regions};
 use crate::*;
-use ai_revit_core::geometry_validation::validate_planar_contour;
+use ai_cad_core::geometry_validation::validate_planar_contour;
 
 struct HostFrame {
     origin: Vec3,

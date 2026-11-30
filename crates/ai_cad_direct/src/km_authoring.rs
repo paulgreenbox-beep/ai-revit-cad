@@ -1,6 +1,6 @@
 //! Typed request authoring for the isolated synthetic KM fixture. No input write.
 use crate::request::{DirectRequest, ProjectInput};
-use ai_revit_core::{Command, Document, StructuralConfiguratorCommand};
+use ai_cad_core::{Command, Document, StructuralConfiguratorCommand};
 use cad_command_core::{CommandBatch, document_fingerprint};
 use std::path::Path;
 use structural_configurator::{

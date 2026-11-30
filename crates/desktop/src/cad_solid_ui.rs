@@ -2,7 +2,7 @@
 //! this module retains only source-bound drafts, selection and derived scene state.
 use super::*;
 use crate::cad_solid_scene::{CadSceneObject, SolidScene};
-use ai_revit_core::{CadCommand, DraftEntityId, DrawingId, SolidFeatureDefinition, SolidFeatureId};
+use ai_cad_core::{CadCommand, DraftEntityId, DrawingId, SolidFeatureDefinition, SolidFeatureId};
 use drafting_core::EntityGeometry;
 use solid_core::{
     OcctBackend, PlanarProfile, SolidGeometryBackend, SolidRecipe, TessellationOptions,

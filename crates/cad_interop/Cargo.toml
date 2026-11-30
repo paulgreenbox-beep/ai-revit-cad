@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 drafting_core = { path = "../drafting_core" }
 drafting_interop = { path = "../drafting_interop" }
-makepad-base64 = { path = "../../.deps/makepad/libs/base64" }
+makepad-base64.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -1,6 +1,6 @@
 //! Derived collision ledger. Physical facts and construction intent are separate.
 //! This module does not edit members or attest connection capacity.
-use ai_revit_core::{Document, JointId};
+use ai_cad_core::{Document, JointId};
 use cad_scene_core::{SceneManifest, SceneSourceBinding, SourceIdentity, StructuralSourceKind};
 use clash_core::{ClashClassification, ClashFinding, ClashReport};
 use km_joint_core::{ContactEndpoint, JointComponentId};
@@ -1259,7 +1259,7 @@ pub fn compare_baseline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{Command, Document, StructuralConfiguratorCommand};
+    use ai_cad_core::{Command, Document, StructuralConfiguratorCommand};
     use cad_command_core::apply_batches;
     use cad_scene_core::{ClashInclusion, SceneObjectRole};
     use km_joint_core::{ComponentKey, ConnectedMemberRef};
@@ -1406,10 +1406,10 @@ mod tests {
     #[test]
     fn source_pair_identity_is_order_independent_and_ledger_origin_is_revision_bound() {
         let a = SourceIdentity::Bim {
-            element_id: ai_revit_core::ElementId::new(7),
+            element_id: ai_cad_core::ElementId::new(7),
         };
         let b = SourceIdentity::Bim {
-            element_id: ai_revit_core::ElementId::new(9),
+            element_id: ai_cad_core::ElementId::new(9),
         };
         let key = source_pair_key(&a, &b).unwrap();
         assert_eq!(
@@ -1458,7 +1458,7 @@ mod tests {
         assert_eq!(admitted["engineering_capacity"], "NOT_VERIFIED");
 
         let non_member = SourceIdentity::Bim {
-            element_id: ai_revit_core::ElementId::new(44),
+            element_id: ai_cad_core::ElementId::new(44),
         };
         let quality = json!({
             "representation":"idealized_profile_triangle_mesh_not_brep",

@@ -25,7 +25,7 @@
 
 use super::*;
 use crate::{circular_host as host, circular_jobs as jobs};
-use ai_revit_core::engineering::{
+use ai_cad_core::engineering::{
     AnalysisCaseId, CircularCaseDefinition, EngineeringCommand, GroundDefinition, GroundSectionId,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -358,7 +358,7 @@ struct GroundSummary<'a> {
     interface_count: host::DecimalU64,
     region_count: host::DecimalU64,
 }
-fn ground_summary(ground: &ai_revit_core::engineering::GroundSection) -> GroundSummary<'_> {
+fn ground_summary(ground: &ai_cad_core::engineering::GroundSection) -> GroundSummary<'_> {
     GroundSummary {
         ground_section_id: ground.ground_section_id,
         name: &ground.name,
@@ -377,7 +377,7 @@ struct CaseSummary<'a> {
     source_operation_id: host::DecimalU64,
     search_spec_configured: bool,
 }
-fn case_summary(case: &ai_revit_core::engineering::CircularAnalysisCase) -> CaseSummary<'_> {
+fn case_summary(case: &ai_cad_core::engineering::CircularAnalysisCase) -> CaseSummary<'_> {
     CaseSummary {
         analysis_id: case.analysis_id,
         name: &case.name,
@@ -398,7 +398,7 @@ struct CircularCaseEditorWire<'a> {
     source_operation_id: host::DecimalU64,
 }
 fn case_editor_wire(
-    case: &ai_revit_core::engineering::CircularAnalysisCase,
+    case: &ai_cad_core::engineering::CircularAnalysisCase,
 ) -> CircularCaseEditorWire<'_> {
     CircularCaseEditorWire {
         analysis_id: host::DecimalU64(case.analysis_id.get()),
@@ -410,7 +410,7 @@ fn case_editor_wire(
 fn circular_case_inspection(
     doc: &Document,
     generation: u64,
-    case: &ai_revit_core::engineering::CircularAnalysisCase,
+    case: &ai_cad_core::engineering::CircularAnalysisCase,
 ) -> Result<Value, Failure> {
     #[derive(Serialize)]
     struct CaseView<'a> {
@@ -925,8 +925,8 @@ impl App {
             #[derive(Serialize)]
             struct GroundView<'a> {
                 context: ContextView,
-                ground: &'a ai_revit_core::engineering::GroundSection,
-                readiness: ai_revit_core::engineering::GroundReadinessReport,
+                ground: &'a ai_cad_core::engineering::GroundSection,
+                readiness: ai_cad_core::engineering::GroundReadinessReport,
             }
             return bounded_value(
                 &GroundView {
@@ -1082,7 +1082,7 @@ mod case_projection_tests {
     use super::*;
 
     fn archive_fixture() -> Document {
-        let fixtures = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures();
+        let fixtures = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures();
         Document::open(fixtures.join("specified.native4.json")).unwrap()
     }
 
@@ -1148,7 +1148,7 @@ mod case_projection_tests {
     fn circular_inspect_projects_archive_bearing_core_cases_within_page_budget() {
         // Explicit synthetic setup precedes the actual Core document open.
         // Projection preserves generated values and never calls the solver.
-        let fixtures = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures();
+        let fixtures = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures();
         for name in ["specified.native4.json", "search.native4.json"] {
             let document = Document::open(fixtures.join(name))
                 .unwrap_or_else(|_| panic!("Could not open saved calculation fixture {name}"));

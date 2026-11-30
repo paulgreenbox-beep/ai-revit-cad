@@ -1,6 +1,6 @@
 //! Unified drawing API. All persistent edits enter the existing Core dispatcher.
 use super::*;
-use ai_revit_core::{DraftCommand, DraftCoordinateSystem, DraftSourceReference, DrawingId};
+use ai_cad_core::{DraftCommand, DraftCoordinateSystem, DraftSourceReference, DrawingId};
 use serde_json::{Value, json};
 use std::path::Path;
 

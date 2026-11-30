@@ -4,7 +4,7 @@
 //! verification and native Open-before-Analyze acceptance; not a unit-only gate.
 use crate::geotech_circular_render::OverlayFlags;
 use crate::geotech_circular_archive_view::{ArchiveInspection, ArchiveState};
-use ai_revit_core::{
+use ai_cad_core::{
     CircularSearchSpecV1, CommandId, CommitReceipt, OperationId, ProjectObjectRef,
     ResolvedCircularSearch,
     engineering::{
@@ -5491,7 +5491,7 @@ mod tests {
     /// are setup for lifecycle assertions, not independent numerical goldens.
     fn archived_fixture_panel(state: ArchiveState) -> (CircularPanel, Arc<ArchiveInspection>) {
         use crate::geotech_circular_archive_view::ArchivePresentation;
-        let path = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures()
+        let path = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures()
             .join("specified.archive.json");
         let archive = geotech_report::decode_archive(
             &std::fs::read(path).expect("explicitly generated specified archive"),
@@ -5528,7 +5528,7 @@ mod tests {
         let snapshot_wire = serde_json::json!({
             "schema_version":1,"archive":&archive,"source_case_definition":&case.definition
         }).to_string();
-        let snapshot: ai_revit_core::CircularCalculationSnapshot = serde_json::from_str(
+        let snapshot: ai_cad_core::CircularCalculationSnapshot = serde_json::from_str(
             &snapshot_wire,
         ).expect("bounded validated saved snapshot");
         let mut binding = synthetic_binding();

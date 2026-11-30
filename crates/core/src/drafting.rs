@@ -22,6 +22,91 @@ impl ViewDefinitionId {
         self.0
     }
 }
+
+#[cfg(test)]
+mod new_drawing_import_tests {
+    use super::*;
+
+    const SOURCE_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn markup_batch(drawing_id: DrawingId, end: DraftPoint2) -> ImportBatch {
+        ImportBatch {
+            drawing_id,
+            source: ImportSourceSpec {
+                name: "Navisworks NWD XY".into(),
+                sha256: SOURCE_SHA256.into(),
+                unit_resolution: UnitResolution {
+                    declared_unit: None,
+                    resolved_unit: "metre".into(),
+                    scale_to_m: 1.0,
+                    decision_source: "verified_nwd_plan_calibration".into(),
+                },
+                report: serde_json::json!({"format":"nwd_xy_markup_v1"}),
+            },
+            layers: vec![ImportLayer {
+                name: "NWD XY".into(),
+                visible: true,
+                locked: false,
+                style: DraftStyle::default(),
+            }],
+            entities: vec![ImportEntity {
+                geometry: DraftGeometry::Line {
+                    start: DraftPoint2::new(0.0, 0.0),
+                    end,
+                },
+                layer_name: "NWD XY".into(),
+                style: DraftStyle::default(),
+                source_handle: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn new_drawing_import_undo_removes_first_markup_and_reopen_keeps_source_binding() {
+        let mut doc = Document::new("NWD annotation test").unwrap();
+        let receipt = doc.commit_import_as_new_drawing(
+            "test/new-nwd-line",
+            "Original annotation title".into(),
+            DrawingPlane::default(),
+            |id| markup_batch(id, DraftPoint2::new(1.0, 2.0)),
+        ).unwrap();
+        let id = receipt.created_drawings[0];
+        assert_eq!(doc.revision(), 1);
+        assert_eq!(doc.drawing(id).unwrap().entities.len(), 1);
+        assert!(doc.undo().unwrap().is_some());
+        assert!(doc.drawing(id).is_none());
+        assert!(doc.undo().unwrap().is_none());
+        assert!(doc.redo().unwrap().is_some());
+        let mut rename = doc.begin_transaction("test/rename-nwd-drawing", doc.revision());
+        rename.push(Command::Draft(DraftCommand::RenameDrawing {
+            drawing_id: id,
+            name: "New annotation title".into(),
+        }));
+        doc.commit(rename).unwrap();
+        let reopened = Document::from_json_str(&doc.to_json_string().unwrap()).unwrap();
+        let drawing = reopened.drawing(id).unwrap();
+        assert_eq!(drawing.name, "New annotation title");
+        assert_eq!(drawing.entities.len(), 1);
+        let provenance = drawing.import_sources.values().next().unwrap();
+        assert_eq!(provenance.source.sha256, SOURCE_SHA256);
+        assert_eq!(provenance.source.report["format"], "nwd_xy_markup_v1");
+    }
+
+    #[test]
+    fn new_drawing_import_failure_rolls_back_drawing_and_allocator() {
+        let mut doc = Document::new("NWD annotation rollback test").unwrap();
+        let before = doc.to_json_string().unwrap();
+        let result = doc.commit_import_as_new_drawing(
+            "test/invalid-first-markup",
+            "Uncommitted annotation title".into(),
+            DrawingPlane::default(),
+            |id| markup_batch(id, DraftPoint2::new(0.0, 0.0)),
+        );
+        assert!(result.is_err());
+        assert_eq!(doc.to_json_string().unwrap(), before);
+        assert!(doc.undo().unwrap().is_none());
+    }
+}
 impl fmt::Display for ViewDefinitionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
@@ -1059,7 +1144,12 @@ impl Document {
                         validate_entity(e, self.require_drawing(*drawing_id)?, self.revision)?;
                     }
                 }
-                Change::Draft(DraftChange::Layer { drawing_id, id, .. }) => {
+                // Undo can remove imported children and their new drawing in
+                // one journal entry. Validate surviving children against the
+                // final drawing, which need not exist for a removal.
+                Change::Draft(DraftChange::Layer {
+                    drawing_id, id, after: Some(_), ..
+                }) => {
                     if let Some(l) = self.require_drawing(*drawing_id)?.layers.get(id) {
                         if id.get() == 0 || *id != l.id {
                             return Err(draft_error("layer ID mismatch"));
@@ -1068,7 +1158,9 @@ impl Document {
                         check(l.style.validate())?;
                     }
                 }
-                Change::Draft(DraftChange::ImportAsset { drawing_id, id, .. }) => {
+                Change::Draft(DraftChange::ImportAsset {
+                    drawing_id, id, after: Some(_), ..
+                }) => {
                     if let Some(a) = self.require_drawing(*drawing_id)?.import_sources.get(id) {
                         if id.get() == 0 || *id != a.id {
                             return Err(draft_error("asset ID mismatch"));
@@ -1748,6 +1840,27 @@ impl Document {
     }
     pub fn drawing(&self, id: DrawingId) -> Option<&DraftDrawing> {
         self.drafting.drawings.get(&id)
+    }
+    /// Create a drawing and its first source-bound entities in one journal entry.
+    /// The drawing ID is allocated by the first command, and the whole entry
+    /// rolls back if the batch fails validation.
+    pub fn commit_import_as_new_drawing(
+        &mut self,
+        command_id: impl Into<CommandId>,
+        name: String,
+        plane: DrawingPlane,
+        make_batch: impl FnOnce(DrawingId) -> ImportBatch,
+    ) -> Result<CommitReceipt, CoreError> {
+        let mut next_id = self.draft_ids.drawing;
+        let drawing_id = DrawingId::new(DraftAllocators::allocate(&mut next_id, "drawing")?);
+        let batch = make_batch(drawing_id);
+        if batch.drawing_id != drawing_id {
+            return Err(draft_error("import batch does not target the new drawing"));
+        }
+        let mut transaction = self.begin_transaction(command_id, self.revision());
+        transaction.push(Command::Draft(DraftCommand::CreateDrawing { name, plane }));
+        transaction.push(Command::Draft(DraftCommand::ImportDraftingEntities { batch }));
+        self.commit(transaction)
     }
     pub fn draft_entity(&self, drawing: DrawingId, id: DraftEntityId) -> Option<&DraftEntity> {
         self.drawing(drawing)?.entities.get(&id)

@@ -4,7 +4,7 @@
 //! stage-one inputs, checks the UI's document binding, and projects the current
 //! input and only fingerprint-matched results for drawing and reporting.
 
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, EngineeringSnapshotId, EngineeringSnapshotStatus, EngineeringSourceIdentity,
     FoundationLoadSource, FoundationStructuralCommand, FoundationStructuralInput,
     FoundationStructuralInputState, FoundationStructuralSnapshot,
@@ -124,25 +124,25 @@ pub(super) fn save_snapshot_command(snapshot: FoundationStructuralSnapshot) -> C
 /// No fallback hash is invented when that receipt is absent.
 pub(super) fn producer_from_environment() -> Result<EngineeringSourceIdentity, String> {
     let compiled_manifest =
-        option_env!("AI_REVIT_FS_COMPILED_SOURCE_MANIFEST_SHA256").ok_or_else(|| {
-            "AI_REVIT_FS_COMPILED_SOURCE_MANIFEST_SHA256 is not bound at compile time".to_owned()
+        option_env!("AI_CAD_FS_COMPILED_SOURCE_MANIFEST_SHA256").ok_or_else(|| {
+            "AI_CAD_FS_COMPILED_SOURCE_MANIFEST_SHA256 is not bound at compile time".to_owned()
         })?;
     let compiled_manifest = normalize_sha256(
-        "AI_REVIT_FS_COMPILED_SOURCE_MANIFEST_SHA256",
+        "AI_CAD_FS_COMPILED_SOURCE_MANIFEST_SHA256",
         compiled_manifest,
     )?;
-    let source_manifest_sha256 = required_sha256("AI_REVIT_FS_SOURCE_MANIFEST_SHA256")?;
+    let source_manifest_sha256 = required_sha256("AI_CAD_FS_SOURCE_MANIFEST_SHA256")?;
     if source_manifest_sha256 != compiled_manifest {
         return Err(
             "runtime source manifest SHA-256 does not match the compiled source binding".into(),
         );
     }
     let actual_executable_sha256 = current_executable_sha256()?;
-    let expected_executable_sha256 = optional_sha256("AI_REVIT_FS_EXECUTABLE_SHA256")?;
+    let expected_executable_sha256 = optional_sha256("AI_CAD_FS_EXECUTABLE_SHA256")?;
     if let Some(expected) = expected_executable_sha256.as_deref() {
         if actual_executable_sha256 != expected {
             return Err(
-                "running executable SHA-256 does not match AI_REVIT_FS_EXECUTABLE_SHA256".into(),
+                "running executable SHA-256 does not match AI_CAD_FS_EXECUTABLE_SHA256".into(),
             );
         }
     }
@@ -310,7 +310,7 @@ pub(super) fn analyze_snapshot(
     input: &FoundationStructuralInputState,
     producer: EngineeringSourceIdentity,
 ) -> Result<FoundationStructuralSnapshot, String> {
-    ai_revit_core::analyze_foundation_structural(input, producer).map_err(|error| error.to_string())
+    ai_cad_core::analyze_foundation_structural(input, producer).map_err(|error| error.to_string())
 }
 
 pub(super) fn projection(document: &Document, epoch: u64) -> Result<Option<FsProjection>, String> {
@@ -471,7 +471,7 @@ fn build_report(
     primary_status: &str,
     current_snapshot: Option<(EngineeringSnapshotId, &FoundationStructuralSnapshot)>,
     latest_archive: Option<(EngineeringSnapshotId, &FoundationStructuralSnapshot)>,
-    domain: &ai_revit_core::FoundationStructuralDomain,
+    domain: &ai_cad_core::FoundationStructuralDomain,
 ) -> String {
     let mut lines = vec![
         format!("Input fingerprint: {}", input_state.input_fingerprint),

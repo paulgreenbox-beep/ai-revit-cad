@@ -1,7 +1,7 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_FLOOR_CLASS_ID, Command, CoreError, Document, ElementId, ElementKind, FloorSpec, Point2,
 };
-use ai_revit_geometry::{
+use ai_cad_geometry::{
     DEFAULT_LINEAR_TOLERANCE_M, GeometryErrorCode, mesh_for_element, object_id_for,
 };
 use std::collections::BTreeMap;

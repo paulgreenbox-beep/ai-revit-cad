@@ -1452,7 +1452,7 @@ mod tests {
     #[test]
     fn locked_only_commit_requests_provenance_redraw_with_cached_lists() {
         // A temporary value fixture exercises the accepted Canvas provenance
-        // invariant without linking the standalone Lab server/session into AI Revit.
+        // invariant without linking the standalone Lab server/session into AI CAD.
         let mut document = drafting_core::LabDocument::new();
         let drawing_id = *document.drawings().keys().next().unwrap();
         document

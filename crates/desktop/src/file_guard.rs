@@ -21,12 +21,24 @@ impl FilePolicy {
 
     pub(super) fn from_environment() -> Result<Self, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let output = std::env::var_os("AI_REVIT_FILE_ROOTS")
+        if std::env::var_os("AI_CAD_FILE_ROOTS").is_none()
+            && std::env::var_os("AI_CAD_FILE_ROOT").is_none()
+            && (std::env::var_os("AI_REVIT_FILE_ROOTS").is_some()
+                || std::env::var_os("AI_REVIT_FILE_ROOT").is_some())
+        {
+            return Err("Update the legacy file root configuration to AI_CAD_FILE_ROOTS or AI_CAD_FILE_ROOT".into());
+        }
+        if std::env::var_os("AI_CAD_IMPORT_ROOTS").is_none()
+            && std::env::var_os("AI_REVIT_IMPORT_ROOTS").is_some()
+        {
+            return Err("Update the legacy import root configuration to AI_CAD_IMPORT_ROOTS".into());
+        }
+        let output = std::env::var_os("AI_CAD_FILE_ROOTS")
             .map(|s| std::env::split_paths(&s).collect::<Vec<_>>())
-            .or_else(|| std::env::var_os("AI_REVIT_FILE_ROOT").map(|s| vec![PathBuf::from(s)]))
+            .or_else(|| std::env::var_os("AI_CAD_FILE_ROOT").map(|s| vec![PathBuf::from(s)]))
             .unwrap_or_else(|| vec![cwd]);
         let mut inputs = output.clone();
-        if let Some(value) = std::env::var_os("AI_REVIT_IMPORT_ROOTS") {
+        if let Some(value) = std::env::var_os("AI_CAD_IMPORT_ROOTS") {
             inputs.extend(std::env::split_paths(&value));
         }
         Self::new(output, inputs)
@@ -159,11 +171,19 @@ impl FilePolicy {
     }
 
     pub(super) fn write_atomic(&self, output: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+        self.write_atomic_inner(output, bytes, true)
+    }
+
+    pub(super) fn write_new_atomic(&self, output: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+        self.write_atomic_inner(output, bytes, false)
+    }
+
+    fn write_atomic_inner(&self, output: &Path, bytes: &[u8], replace: bool) -> Result<PathBuf, String> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let output = self.output(output)?;
         let parent = output.parent().ok_or("output has no parent")?;
         let temp = parent.join(format!(
-            ".ai-revit-v05-{}-{}.tmp",
+            ".ai-cad-{}-{}.tmp",
             std::process::id(),
             SERIAL.fetch_add(1, Ordering::Relaxed)
         ));
@@ -182,7 +202,7 @@ impl FilePolicy {
             file.write_all(bytes).map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
             drop(file);
-            replace_file(&temp, &output)?;
+            publish_file(&temp, &output, replace)?;
             Ok(output.clone())
         })();
         if result.is_err() && created {
@@ -193,11 +213,16 @@ impl FilePolicy {
 }
 
 #[cfg(not(windows))]
-fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
-    fs::rename(from, to).map_err(|e| e.to_string())
+fn publish_file(from: &Path, to: &Path, replace: bool) -> Result<(), String> {
+    if replace {
+        return fs::rename(from, to).map_err(|e| e.to_string());
+    }
+    fs::hard_link(from, to).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(from);
+    Ok(())
 }
 #[cfg(windows)]
-fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
+fn publish_file(from: &Path, to: &Path, replace: bool) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -205,7 +230,8 @@ fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
     }
     let a: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
     let b: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
-    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0x1 | 0x8) } == 0 {
+    let flags = if replace { 0x1 | 0x8 } else { 0x8 };
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), flags) } == 0 {
         Err(std::io::Error::last_os_error().to_string())
     } else {
         Ok(())
@@ -245,6 +271,10 @@ mod tests {
             .write_atomic(Path::new("nested/file.json"), b"second")
             .unwrap();
         assert_eq!(fs::read(out.join("nested/file.json")).unwrap(), b"second");
+        assert!(policy.write_new_atomic(Path::new("nested/file.json"), b"legacy migration").is_err());
+        assert_eq!(fs::read(out.join("nested/file.json")).unwrap(), b"second");
+        policy.write_new_atomic(Path::new("nested/migrated.ai-cad.json"), b"legacy migration").unwrap();
+        assert_eq!(fs::read(out.join("nested/migrated.ai-cad.json")).unwrap(), b"legacy migration");
         policy.write_new(Path::new("new-sheet.pdf"), b"first export").unwrap();
         assert!(policy.write_new(Path::new("new-sheet.pdf"), b"replacement").is_err());
         assert_eq!(fs::read(out.join("new-sheet.pdf")).unwrap(), b"first export");

@@ -2,7 +2,7 @@
 //! All writes use the canonical-root policy; no export commits a Core transaction.
 use super::drafting_export;
 use crate::{App, bim_underlay, file_guard};
-use ai_revit_core::{Document, DrawingId, ElementId};
+use ai_cad_core::{Document, DrawingId, ElementId};
 use drafting_core::{
     DisplaySnapshot, DraftSnapshot, DraftStyle, Point2, ScreenSegment, clip_display_segment,
 };
@@ -781,7 +781,7 @@ mod tests {
     }
     #[test]
     fn analytic_dxf_survives_unified_display_tessellation_budget_failure() {
-        use ai_revit_core::{Command, Document, DraftCommand};
+        use ai_cad_core::{Command, Document, DraftCommand};
         let mut document = Document::new("DXF semantic export").unwrap();
         let mut transaction = document.begin_transaction("drawing", document.revision());
         transaction.push(Command::Draft(DraftCommand::CreateDrawing {
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn dxf_preview_and_refusal_bind_explicit_options_and_keep_authoritative_state() {
-        use ai_revit_core::{Command, DraftCommand};
+        use ai_cad_core::{Command, DraftCommand};
         let mut document = Document::new("DXF preview").unwrap();
         let mut transaction = document.begin_transaction("drawing", document.revision());
         transaction.push(Command::Draft(DraftCommand::CreateDrawing {

@@ -8,5 +8,5 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.len() != 1 {
         return Err("Usage: gate8_circular_archive_fixtures <new-output-directory>".into());
     }
-    ai_revit_core::test_fixtures::produce_circular_archive_fixtures(&PathBuf::from(&args[0]))
+    ai_cad_core::test_fixtures::produce_circular_archive_fixtures(&PathBuf::from(&args[0]))
 }

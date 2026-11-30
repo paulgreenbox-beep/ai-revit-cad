@@ -1,6 +1,6 @@
 # Publication record
 
-The October standalone release and its validation are recorded below. The November update and its verification boundary are recorded separately. [November development note](docs/DEVELOPMENT_2026-11-28.md)
+The [November development note](docs/DEVELOPMENT_2026-11-28.md) records the previous public source snapshot. This candidate retains that public lineage and includes selected source changes for the AI CAD identity, safe project migration and the optional DWG and NWD integrations. Verification of the public source candidate remains separate from verification of private runtime builds.
 
 ## Origin and repository history
 
@@ -10,9 +10,9 @@ This repository is the standalone publication at [paulgreenbox-beep/ai-revit-cad
 
 ## Standalone dependency boundary
 
-Clone this repository and run [the bootstrap script](tools/bootstrap-makepad.ps1) from its root. The script fetches and verifies the public Makepad SDK at 105158e08c89d47f57af4621420ed68eb3a147ce under the ignored root .deps/makepad. Application manifests use that root-local SDK path. A neighboring Toolkit checkout, private SDK, or Toolkit-only helper crate is not required.
+Clone this repository and run [the bootstrap script](tools/bootstrap-makepad.ps1) from its root. The script fetches and verifies Makepad 2271c0eb350cedd497c84373f17ad2b0b662cb72 under the ignored root .deps/makepad. Application manifests use that root-local SDK path.
 
-The Viewer source is included under deps/viewer_core with its own workspace boundary. The public source distribution preserves the MIT project license and third-party notices. The minimal vendored CADCraft DXF crate retains its MIT/Apache notices. No DWG backend, private site model, font bundle or SDK/vendor tree is redistributed. See [LICENSE](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md) and [exclusion rules](excluded-files.json).
+The Viewer source is included under deps/viewer_core with its own workspace boundary. The public source distribution preserves the MIT project license, the CADCraft DXF MIT/Apache notices and two individually licensed OFL fonts. The DWG worker ships as source and restores ACadSharp from its locked dependency. Autodesk and OCCT SDKs, binaries and private models are supplied separately where applicable. See [LICENSE](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md) and [exclusion rules](excluded-files.json).
 
 The repository contains the unified BIM Document/history/persistence, geometry, 2D drafting and supported DXF subset, Viewer core, GEO data/queries, existing GEO-SLOPE mathematics/reporting/jobs/host, structural math and multi-section steel configuration, and rigid foundation contact integration. GEO, FOUNDATION and STRUCTURAL remain **Experimental / Partial**.
 

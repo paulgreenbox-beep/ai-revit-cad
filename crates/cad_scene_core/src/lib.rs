@@ -18,8 +18,8 @@ pub mod geo;
 #[path = "../../desktop/src/structural_configurator_render.rs"]
 pub mod structural;
 
-use ai_revit_core::{Document, ElementId};
-use ai_revit_geometry::GeometryCache;
+use ai_cad_core::{Document, ElementId};
+use ai_cad_geometry::GeometryCache;
 use geo_core::{GeoSnapshotSelection, GroundModelId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -772,8 +772,8 @@ fn compose_bim(composer: &mut Composer<'_>, cache: &mut GeometryCache) -> Result
             })?;
         let opening = matches!(
             element.kind,
-            ai_revit_core::ElementKind::Opening(_)
-                | ai_revit_core::ElementKind::PolygonalOpening(_)
+            ai_cad_core::ElementKind::Opening(_)
+                | ai_cad_core::ElementKind::PolygonalOpening(_)
         );
         if opening && !composer.options.include_symbols {
             continue;

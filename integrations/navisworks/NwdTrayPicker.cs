@@ -15,9 +15,10 @@ internal static class NwdTrayPicker
     private const int MaxFragments = 512;
     private const int MaxPrimitives = 250000;
     private const int MaxMilliseconds = 20000;
+    private const double SectionPadding = 1e-7;
 
     internal static object PickTop(Document document, NwdTrayData tray, string filter,
-        double worldX, double worldY, double tolerance)
+        double worldX, double worldY, double tolerance, NwdSectionBox section, int[][] isolated)
     {
         if (document == null || tray == null) throw new ArgumentNullException("document/tray");
         if (!Finite(worldX) || !Finite(worldY) || !Finite(tolerance) || tolerance < 0 || tolerance > 1)
@@ -26,24 +27,29 @@ internal static class NwdTrayPicker
         if (document.Units != Units.Meters)
             throw new NotSupportedException("COM TOP picking is verified only for document.Units=Meters.");
         var budget = new Budget();
+        bool scopedSection = section != null && filter == "all" && isolated != null && isolated.Length > 0;
+        var sourceItems = scopedSection
+            ? IsolatedGeometryItems(document, isolated, budget)
+            : tray.GeometryItems(filter);
         ModelItem winner = null;
         Hit best = null;
         double maximumBoundsResidual = 0, maximumBoundsEpsilon = 0;
         int geometryNodes = 0, candidates = 0, fragments = 0, testedFragments = 0;
         Console.WriteLine("stage=tray_pick_top_begin");
         Console.Out.Flush();
-        foreach (ModelItem item in tray.GeometryItems(filter))
+        foreach (ModelItem item in sourceItems)
         {
             budget.Check();
             if (++geometryNodes > MaxGeometryNodes) throw new InvalidDataException("TOP geometry scan limit exceeded; partial winner rejected.");
-            if (item.IsHidden) continue;
+            if (item.IsHidden || (section != null && !VisibleAncestry(item))) continue;
             Box itemBox;
             using (var native = item.Geometry.BoundingBox)
             {
                 if (native.IsEmpty) continue;
                 itemBox = Box.Native(native);
             }
-            if (!itemBox.NearXY(worldX, worldY, tolerance)) continue;
+            if (!itemBox.NearXY(worldX, worldY, tolerance)
+                || (section != null && !itemBox.Intersects(section, SectionPadding))) continue;
             if (best != null && itemBox.Max.Z < best.Point.Z - 1e-9) continue;
             if (++candidates > MaxCandidates) throw new InvalidDataException("TOP candidate geometry limit exceeded; partial winner rejected.");
             var path = (Com.InwOaPath3)(object)Bridge.ToInwOaPath(item);
@@ -57,11 +63,12 @@ internal static class NwdTrayPicker
                 double epsilon = Math.Max(0.0001, fragmentBox.MaxAbsolute() * 2.5e-7);
                 if (!itemBox.Contains(fragmentBox.Min, epsilon) || !itemBox.Contains(fragmentBox.Max, epsilon))
                     throw new InvalidDataException("COM fragment world bounds disagree with native ModelGeometry world bounds; picking refused.");
-                if (!fragmentBox.NearXY(worldX, worldY, tolerance)) continue;
+                if (!fragmentBox.NearXY(worldX, worldY, section == null ? tolerance : epsilon)
+                    || (section != null && !fragmentBox.Intersects(section, epsilon))) continue;
                 if (best != null && fragmentBox.Max.Z < best.Point.Z - 1e-9) continue;
                 var transform = (Com.InwLTransform3f3)(object)fragment.GetLocalToWorldMatrix();
                 var callback = new PrimitiveVisitor(Matrix(transform.Matrix), fragmentBox,
-                    epsilon, worldX, worldY, tolerance, budget);
+                    epsilon, worldX, worldY, tolerance, section, budget);
                 ++testedFragments;
                 fragment.GenerateSimplePrimitives(Com.nwEVertexProperty.eNONE, callback);
                 budget.Check();
@@ -85,13 +92,42 @@ internal static class NwdTrayPicker
             { "index_path", new List<int>(document.Models.CreateIndexPath(winner)) },
             { "point_m", new double[] { best.Point.X, best.Point.Y, best.Point.Z } },
             { "method", best.Method }, { "distance_xy_m", best.Distance },
-            { "verified", true }, { "verification_scope", "Highest actual supported primitive in visible requested source branches within XY tolerance; TOP orthographic only." },
+            { "normal_world", best.Normal },
+            { "verified", true }, { "verification_scope", section == null
+                ? "Highest actual supported primitive in visible requested tray branches within XY tolerance; TOP orthographic only."
+                : "Highest actual source triangle on the calibrated TOP ray inside the verified clipping box. No clipping caps or engineering approval." },
+            { "geometry_scope", scopedSection ? "isolated_visible_branches" : "visible_tray_branches" },
             { "transform", "Fragment.GetLocalToWorldMatrix; full column-vector 4x4 affine transform, checked against native world bounds." },
             { "bounds_validation_max_residual_m", maximumBoundsResidual }, { "bounds_validation_max_epsilon_m", maximumBoundsEpsilon },
             { "geometry_nodes_scanned", geometryNodes }, { "candidate_geometry_count", candidates },
             { "fragments_tested", testedFragments }, { "primitives_tested", budget.Primitives },
             { "scan_complete", true }, { "elapsed_ms", budget.Elapsed.ElapsedMilliseconds }
         };
+    }
+
+    private static IEnumerable<ModelItem> IsolatedGeometryItems(Document document, int[][] paths, Budget budget)
+    {
+        var seen = new HashSet<ModelItem>();
+        int nodes = 0;
+        foreach (int[] path in paths)
+        {
+            ModelItem root = NwdModelTree.Resolve(document, path);
+            if (root == null) throw new InvalidDataException("Surface-pick isolation path no longer resolves.");
+            foreach (ModelItem item in root.DescendantsAndSelf)
+            {
+                budget.Check();
+                if (++nodes > MaxGeometryNodes)
+                    throw new InvalidDataException("Section surface-pick traversal limit exceeded; partial winner rejected.");
+                if (seen.Add(item) && item.HasGeometry) yield return item;
+            }
+        }
+    }
+
+    private static bool VisibleAncestry(ModelItem item)
+    {
+        for (var parent = item.Parent; parent != null; parent = parent.Parent)
+            if (parent.IsHidden) return false;
+        return true;
     }
 
     private static double[] Matrix(object value)
@@ -117,6 +153,41 @@ internal static class NwdTrayPicker
             || (Math.Abs(candidate.Point.Z - current.Point.Z) <= 1e-9 && candidate.Distance < current.Distance));
     }
 
+    private static Hit MakeHit(V p, double x, double y, double tolerance,
+        NwdSectionBox section, string method, double[] normal = null)
+    {
+        double dx = p.X - x, dy = p.Y - y;
+        double distance = Math.Sqrt(dx * dx + dy * dy);
+        if (distance > tolerance + 1e-8) return null;
+        if (section != null && (normal == null
+            || p.X < section.MinX - SectionPadding || p.X > section.MaxX + SectionPadding
+            || p.Y < section.MinY - SectionPadding || p.Y > section.MaxY + SectionPadding
+            || p.Z < section.MinZ - SectionPadding || p.Z > section.MaxZ + SectionPadding)) return null;
+        return new Hit { Point = p, Distance = distance, Method = method, Normal = normal };
+    }
+
+    private static Hit IntersectTopTriangle(V a, V b, V c, double x, double y,
+        double tolerance, NwdSectionBox section)
+    {
+        double bx = b.X - a.X, by = b.Y - a.Y, cx = c.X - a.X, cy = c.Y - a.Y;
+        double determinant = bx * cy - by * cx;
+        if (Math.Abs(determinant) <= 1e-18) return null;
+        double u = ((x - a.X) * cy - (y - a.Y) * cx) / determinant;
+        double v = (bx * (y - a.Y) - by * (x - a.X)) / determinant;
+        double w = 1 - u - v;
+        if (u < -1e-10 || v < -1e-10 || w < -1e-10) return null;
+        u = Math.Max(0, u); v = Math.Max(0, v); w = Math.Max(0, w);
+        double sum = u + v + w;
+        u /= sum; v /= sum;
+        double bz = b.Z - a.Z, cz = c.Z - a.Z;
+        double nx = by * cz - bz * cy, ny = bz * cx - bx * cz;
+        double length = Math.Sqrt(nx * nx + ny * ny + determinant * determinant);
+        if (!Finite(length) || length <= 0) return null;
+        return MakeHit(new V(a.X + u * bx + v * cx, a.Y + u * by + v * cy, a.Z + u * bz + v * cz),
+            x, y, tolerance, section, section == null ? "top-com-actual-triangle" : "top-com-section-triangle",
+            new[] { nx / length, ny / length, determinant / length });
+    }
+
     private struct V
     {
         internal double X, Y, Z;
@@ -127,6 +198,7 @@ internal static class NwdTrayPicker
         internal V Point;
         internal double Distance;
         internal string Method;
+        internal double[] Normal;
     }
     private sealed class Budget
     {
@@ -155,6 +227,12 @@ internal static class NwdTrayPicker
         internal bool NearXY(double x, double y, double t)
         {
             return x >= Min.X - t && x <= Max.X + t && y >= Min.Y - t && y <= Max.Y + t;
+        }
+        internal bool Intersects(NwdSectionBox s, double e)
+        {
+            return Max.X >= s.MinX - e && Min.X <= s.MaxX + e
+                && Max.Y >= s.MinY - e && Min.Y <= s.MaxY + e
+                && Max.Z >= s.MinZ - e && Min.Z <= s.MaxZ + e;
         }
         internal bool Contains(V p, double e)
         {
@@ -185,16 +263,17 @@ internal static class NwdTrayPicker
         private readonly double[] matrix;
         private readonly Box bounds;
         private readonly double epsilon, x, y, tolerance;
+        private readonly NwdSectionBox section;
         private readonly Budget budget;
         internal Box Observed;
         internal Hit Best;
         internal int VertexCount;
         internal string Failure;
         internal PrimitiveVisitor(double[] transform, Box nativeBounds, double validationEpsilon,
-            double worldX, double worldY, double tol, Budget work)
+            double worldX, double worldY, double tol, NwdSectionBox clip, Budget work)
         {
             matrix = transform; bounds = nativeBounds; epsilon = validationEpsilon;
-            x = worldX; y = worldY; tolerance = tol; budget = work;
+            x = worldX; y = worldY; tolerance = tol; section = clip; budget = work;
         }
         private V World(Com.InwSimpleVertex vertex)
         {
@@ -212,10 +291,7 @@ internal static class NwdTrayPicker
         private void Begin() { ++budget.Primitives; budget.Check(); }
         private void Add(V p, string method)
         {
-            double dx = p.X - x, dy = p.Y - y;
-            double distance = Math.Sqrt(dx * dx + dy * dy);
-            if (distance > tolerance + 1e-8) return;
-            var hit = new Hit { Point = p, Distance = distance, Method = method };
+            var hit = MakeHit(p, x, y, tolerance, section, method);
             if (Better(hit, Best)) Best = hit;
         }
         private void Segment(V a, V b, string method)
@@ -228,30 +304,23 @@ internal static class NwdTrayPicker
         public void Triangle(Com.InwSimpleVertex v1, Com.InwSimpleVertex v2, Com.InwSimpleVertex v3)
         {
             Begin(); V a = World(v1), b = World(v2), c = World(v3);
-            double bx = b.X - a.X, by = b.Y - a.Y, cx = c.X - a.X, cy = c.Y - a.Y;
-            double determinant = bx * cy - by * cx;
-            if (Math.Abs(determinant) > 1e-18)
-            {
-                double u = ((x - a.X) * cy - (y - a.Y) * cx) / determinant;
-                double v = (bx * (y - a.Y) - by * (x - a.X)) / determinant;
-                double w = 1 - u - v;
-                if (u >= -1e-10 && v >= -1e-10 && w >= -1e-10)
-                {
-                    u = Math.Max(0, u); v = Math.Max(0, v); w = Math.Max(0, w);
-                    double sum = u + v + w; u /= sum; v /= sum; w /= sum;
-                    Add(new V(w * a.X + u * b.X + v * c.X, w * a.Y + u * b.Y + v * c.Y,
-                        w * a.Z + u * b.Z + v * c.Z), "top-com-actual-triangle");
-                }
-            }
+            var hit = IntersectTopTriangle(a, b, c, x, y, tolerance, section);
+            if (Better(hit, Best)) Best = hit;
+            if (section != null) return;
             Segment(a, b, "top-com-triangle-edge-tolerance");
             Segment(b, c, "top-com-triangle-edge-tolerance");
             Segment(c, a, "top-com-triangle-edge-tolerance");
         }
         public void Line(Com.InwSimpleVertex v1, Com.InwSimpleVertex v2)
         {
-            Begin(); Segment(World(v1), World(v2), "top-com-actual-line-tolerance");
+            Begin(); V a = World(v1), b = World(v2);
+            if (section == null) Segment(a, b, "top-com-actual-line-tolerance");
         }
-        public void Point(Com.InwSimpleVertex vertex) { Begin(); Add(World(vertex), "top-com-actual-point-tolerance"); }
+        public void Point(Com.InwSimpleVertex vertex)
+        {
+            Begin(); V point = World(vertex);
+            if (section == null) Add(point, "top-com-actual-point-tolerance");
+        }
         public void SnapPoint(Com.InwSimpleVertex vertex) { /* Native snap hints are not source primitives. */ }
     }
 }

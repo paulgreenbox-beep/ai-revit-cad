@@ -277,7 +277,7 @@ impl App {
         self.gui_job_compute(c.before.compute.as_ref().ok_or("JOB_ARCHIVE_OWNED_COMPUTE_REQUIRED")?)
     }
     pub(crate) fn gui_job_snapshot_commit_before(&mut self,cx:&mut Cx,expected:&crate::geotech_circular_ui::DocumentBinding,
-        case_id:ai_revit_core::AnalysisCaseId,snapshot:&ai_revit_core::CircularCalculationSnapshot)->Result<(),String>{
+        case_id:ai_cad_core::AnalysisCaseId,snapshot:&ai_cad_core::CircularCalculationSnapshot)->Result<(),String>{
         if !self.gui_persistence_enabled(){return Ok(());}let id=self.gui_hooks.jobs.pending.clone().ok_or("JOB_ARCHIVE_NO_ORDINARY_PERMIT")?;
         let c=self.gui_hooks.jobs.operations.get(&id).cloned().ok_or("JOB_COMMAND_UNKNOWN")?;self.gui_job_check(cx,&c.before,Some(&c))?;
         let report=c.before.report.as_ref().ok_or("JOB_ARCHIVE_OWNED_REPORT_REQUIRED")?;
@@ -331,7 +331,7 @@ impl App {
     }
     fn gui_job_compute(&mut self,expected:&Compute)->Result<(),String>{let observed=self.gui_job_compute_pending(&expected.ticket,&expected.envelope,expected.host_sequence,&expected.request_digest)?;
         ensure(observed.as_ref()==Some(expected),"JOB_OWNED_COMPUTE_NO_LONGER_CURRENT")}
-    pub(crate) fn gui_job_archive_committed(&mut self,cx:&mut Cx,ticket:&ReportTicket,receipt:&ai_revit_core::CommitReceipt,archive_digest:&str)->Result<(),String>{
+    pub(crate) fn gui_job_archive_committed(&mut self,cx:&mut Cx,ticket:&ReportTicket,receipt:&ai_cad_core::CommitReceipt,archive_digest:&str)->Result<(),String>{
         if !self.gui_persistence_enabled(){return Ok(());}let id=self.gui_hooks.jobs.pending.clone().ok_or("JOB_ARCHIVE_NO_PERMIT")?;
         let mut c=self.gui_hooks.jobs.operations.get(&id).cloned().ok_or("JOB_COMMAND_UNKNOWN")?;
         let record=json!({"command_id":receipt.command_id,"transaction_id":receipt.transaction_id,"revision":receipt.revision,
@@ -348,7 +348,7 @@ impl App {
         ensure(post.elements==c.before.shape.elements&&post.grounds==c.before.shape.grounds&&post.cases==c.before.shape.cases,"JOB_ARCHIVE_CHANGED_SOURCE_IDS_OR_ELEMENTS")?;
         ensure(post.operations.len()==c.before.shape.operations.len()+1&&c.before.shape.operations.iter().all(|(id,hash)|post.operations.get(id)==Some(hash)),"JOB_ARCHIVE_HISTORY_PREFIX_CHANGED")?;
         let operation=receipt.operation_ids[0];ensure(!c.before.shape.operations.contains_key(&operation.get())&&doc.operation(operation).is_some_and(|op|matches!(&op.kind,
-            ai_revit_core::OperationKind::EngineeringChanged{command:ai_revit_core::engineering::EngineeringCommand::SaveCircularSnapshot{analysis_id,snapshot},..}
+            ai_cad_core::OperationKind::EngineeringChanged{command:ai_cad_core::engineering::EngineeringCommand::SaveCircularSnapshot{analysis_id,snapshot},..}
                 if *analysis_id==ticket.identity.analysis_id&&snapshot.archive().archive_digest==archive_digest)),"JOB_ARCHIVE_ACTUAL_OPERATION")?;
         let case=ticket.identity.analysis_id.get();ensure(post.archives.len()==c.before.shape.archives.len()
             &&c.before.shape.archives.iter().filter(|(id,_)|**id!=case).all(|(id,hash)|post.archives.get(id)==Some(hash)),"JOB_ARCHIVE_OTHER_CASE_CHANGED")?;

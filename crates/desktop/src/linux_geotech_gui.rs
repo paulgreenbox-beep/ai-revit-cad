@@ -30,7 +30,7 @@ fn supported_app_argv() -> bool {
 /// Called before native entry/worker threads. Only a future trusted Root phase2
 /// startup may set this fixed opt-in; request parameters cannot enable it.
 pub(super) fn initialize_profile() -> Result<(),String> {
-    let requested = std::env::var_os("AI_REVIT_PHASE2_GUI_PROFILE");
+    let requested = std::env::var_os("AI_CAD_PHASE2_GUI_PROFILE");
     let v2 = requested.as_ref().is_some_and(|value| value == "restricted-v2");
     let enabled = match requested {
         None => false,

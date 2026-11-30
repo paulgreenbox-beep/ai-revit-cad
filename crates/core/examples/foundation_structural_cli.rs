@@ -1,4 +1,4 @@
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, EngineeringSourceIdentity, FoundationLoadSource,
     FoundationStructuralCommand, FoundationStructuralInput, NATIVE_FORMAT_ID, Transaction,
     analyze_foundation_structural,
@@ -87,7 +87,7 @@ impl CliSourceIdentity {
         let source_manifest_sha256 = self.source_manifest_sha256.clone().ok_or_else(|| {
             CliError::new(
                 "source_manifest_binding_required",
-                "analysis requires a valid compile-time AI_REVIT_FS_COMPILED_SOURCE_MANIFEST_SHA256 binding",
+                "analysis requires a valid compile-time AI_CAD_FS_COMPILED_SOURCE_MANIFEST_SHA256 binding",
             )
         })?;
         Ok(EngineeringSourceIdentity {
@@ -354,17 +354,17 @@ fn checked_output_path(path: &str, source_path: Option<&Path>) -> CliResult<Path
     if path.trim().is_empty() {
         return Err(CliError::new("invalid_output_path", "output path is empty"));
     }
-    let root = env::var_os("AI_REVIT_FS_OUTPUT_ROOT").ok_or_else(|| {
+    let root = env::var_os("AI_CAD_FS_OUTPUT_ROOT").ok_or_else(|| {
         CliError::new(
             "output_root_required",
-            "AI_REVIT_FS_OUTPUT_ROOT must name the allowed output directory",
+            "AI_CAD_FS_OUTPUT_ROOT must name the allowed output directory",
         )
     })?;
     let root = fs::canonicalize(PathBuf::from(root))?;
     if !root.is_dir() {
         return Err(CliError::new(
             "invalid_output_root",
-            "AI_REVIT_FS_OUTPUT_ROOT is not a directory",
+            "AI_CAD_FS_OUTPUT_ROOT is not a directory",
         ));
     }
 
@@ -380,7 +380,7 @@ fn checked_output_path(path: &str, source_path: Option<&Path>) -> CliResult<Path
     if !canonical_parent.starts_with(&root) {
         return Err(CliError::new(
             "output_path_escape",
-            "output parent is outside AI_REVIT_FS_OUTPUT_ROOT",
+            "output parent is outside AI_CAD_FS_OUTPUT_ROOT",
         ));
     }
     let candidate = canonical_parent.join(file_name);
@@ -405,7 +405,7 @@ fn checked_output_path(path: &str, source_path: Option<&Path>) -> CliResult<Path
             if !existing.starts_with(&root) {
                 return Err(CliError::new(
                     "output_path_escape",
-                    "existing output target resolves outside AI_REVIT_FS_OUTPUT_ROOT",
+                    "existing output target resolves outside AI_CAD_FS_OUTPUT_ROOT",
                 ));
             }
             if source_path.is_some_and(|source| source == existing.as_path()) {
@@ -491,7 +491,7 @@ fn runtime_identity() -> CliResult<CliSourceIdentity> {
         hasher.update(&buffer[..count]);
     }
     let executable_sha256 = lower_hex(&hasher.finalize());
-    let source_manifest_sha256 = option_env!("AI_REVIT_FS_COMPILED_SOURCE_MANIFEST_SHA256")
+    let source_manifest_sha256 = option_env!("AI_CAD_FS_COMPILED_SOURCE_MANIFEST_SHA256")
         .filter(|value| is_sha256(value) && value.bytes().any(|byte| byte != b'0'))
         .map(|value| value.to_owned());
     let source_label = if source_manifest_sha256.is_some() {

@@ -25,7 +25,7 @@ use crate::geotech_circular_ui::{
     ReportTicket, ResultReview, SaveCaseProposal, SaveGroundProposal, SearchBox,
 };
 use crate::{circular_host as host, circular_jobs as jobs};
-use ai_revit_core::{CommandId, CommitReceipt, engineering::EngineeringCommand};
+use ai_cad_core::{CommandId, CommitReceipt, engineering::EngineeringCommand};
 use geotech_core::{InputUnits, circular::*};
 use serde::Serialize;
 use std::{
@@ -49,7 +49,7 @@ pub(super) struct CircularNativeJobBinding {
 }
 struct CircularNativeArchiveBinding {
     context: EditorContext,
-    analysis_id: ai_revit_core::AnalysisCaseId,
+    analysis_id: ai_cad_core::AnalysisCaseId,
     sequence: u64,
 }
 #[derive(Default)]
@@ -200,8 +200,8 @@ impl App {
         &mut self,
         cx: &mut Cx,
         expected: &DocumentBinding,
-        analysis_id: ai_revit_core::AnalysisCaseId,
-        snapshot: ai_revit_core::CircularCalculationSnapshot,
+        analysis_id: ai_cad_core::AnalysisCaseId,
+        snapshot: ai_cad_core::CircularCalculationSnapshot,
     ) -> Result<CommitReceipt, String> {
         if self.circular_binding()? != *expected {
             return Err("STALE_NATIVE_SNAPSHOT_CONTEXT".into());
@@ -396,7 +396,7 @@ impl App {
     /// on the existing owned report worker, never on an API/panel callback.
     pub(super) fn circular_archive_status(
         &mut self,
-        id: ai_revit_core::AnalysisCaseId,
+        id: ai_cad_core::AnalysisCaseId,
         require_current: bool,
     ) -> Result<crate::geotech_circular_archive_view::ArchivePresentation, String> {
         use crate::geotech_circular_archive_view::ArchiveState;

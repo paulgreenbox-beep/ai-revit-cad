@@ -13,7 +13,7 @@ use super::*;
     changed=parsed.clone();changed["a"].as_array_mut().unwrap().reverse();assert_ne!(digest(&parsed).unwrap(),digest(&changed).unwrap());
 }
 fn fixture()->(GuiHooks,JobTicket,host::Submission){
-    let fixtures=ai_revit_core::test_fixtures::ensure_circular_archive_fixtures();
+    let fixtures=ai_cad_core::test_fixtures::ensure_circular_archive_fixtures();
     let doc=Document::open(fixtures.join("specified.native4.json")).unwrap();
     let case=doc.circular_cases().values().next().unwrap();let ground=doc.ground_sections().get(&case.definition.ground_section_id).unwrap();
     let resolved=doc.resolve_circular_editor_input(case.analysis_id).unwrap();

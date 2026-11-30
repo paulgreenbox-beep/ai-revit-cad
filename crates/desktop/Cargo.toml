@@ -1,5 +1,5 @@
 [package]
-name = "ai_revit_desktop"
+name = "ai_cad_desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,11 +18,11 @@ geotech_core.workspace = true
 geotech_jobs.workspace = true
 geotech_host.workspace = true
 geotech_report.workspace = true
-ai_revit_core.workspace = true
+ai_cad_core.workspace = true
 structural_core.workspace = true
 foundation_core.workspace = true
 structural_configurator.workspace = true
-ai_revit_geometry.workspace = true
+ai_cad_geometry.workspace = true
 viewer_core.workspace = true
 makepad-widgets.workspace = true
 makepad-xr.workspace = true
@@ -37,6 +37,6 @@ drawing_sheets.workspace = true
 cad_interop.workspace = true
 
 [dev-dependencies]
-ai_revit_core = { workspace = true, features = ["test-fixtures"] }
+ai_cad_core = { workspace = true, features = ["test-fixtures"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -537,18 +537,18 @@ pub(super) struct GeoFoundationUi {
     pub layout_binding: Option<gf_api::GfBinding>,
     pub layout_link_model: Option<GroundModelId>,
     pub layout_link_scenario: Option<GroundScenarioId>,
-    pub selected_foundation_snapshot: Option<ai_revit_core::EngineeringSnapshotId>,
-    pub foundation_snapshot_ids: Vec<ai_revit_core::EngineeringSnapshotId>,
+    pub selected_foundation_snapshot: Option<ai_cad_core::EngineeringSnapshotId>,
+    pub foundation_snapshot_ids: Vec<ai_cad_core::EngineeringSnapshotId>,
     pub selected_control_template: Option<FoundationId>,
     pub control_template_ids: Vec<FoundationId>,
-    pub configured_load_source_ids: Vec<ai_revit_core::EngineeringSnapshotId>,
-    pub selected_configured_load_source: Option<ai_revit_core::EngineeringSnapshotId>,
+    pub configured_load_source_ids: Vec<ai_cad_core::EngineeringSnapshotId>,
+    pub selected_configured_load_source: Option<ai_cad_core::EngineeringSnapshotId>,
     pub analysis_uses_configured_reactions: bool,
     pub analysis_controls_dirty: bool,
     pub analysis_payload_dirty: bool,
     pub analysis_controls_binding: Option<gf_api::GfBinding>,
     pub analysis_controls_stale: bool,
-    pub ground_map: Option<ai_revit_core::GeoFoundationGroundMap>,
+    pub ground_map: Option<ai_cad_core::GeoFoundationGroundMap>,
     pub ground_map_key: Option<String>,
     pub ground_map_status: String,
     pub bedding_source_ids: Vec<SourceId>,
@@ -2885,7 +2885,7 @@ impl App {
                     .and_then(|projection| projection.foundation_snapshots.iter()
                         .find(|(id, snapshot, status)| !prior_snapshot_ids.contains(id)
                             && snapshot.input.effective_input.foundation_id == foundation_id
-                            && *status == ai_revit_core::EngineeringSnapshotStatus::Current)
+                            && *status == ai_cad_core::EngineeringSnapshotStatus::Current)
                         .map(|(id, _, _)| *id));
                 self.geo_foundation_sync_foundation_selectors(cx);
                 self.geo_foundation_ui.analysis_controls_binding = self.geo_foundation_ui.binding.clone();
@@ -3215,7 +3215,7 @@ impl App {
         self.ui.text_input(cx, ids!(gf_layout_status)).set_text(cx, &format!("{link_status} Save layout to persist this typed link."));
     }
 
-    fn geo_foundation_read_layout_form(&self, cx: &Cx) -> Result<ai_revit_core::GeoFoundationLayoutInput, String> {
+    fn geo_foundation_read_layout_form(&self, cx: &Cx) -> Result<ai_cad_core::GeoFoundationLayoutInput, String> {
         let projection = self.geo_foundation_ui.projection.as_ref().ok_or_else(|| "No current Document projection for the layout draft.".to_owned())?;
         let mut layout = self.geo_foundation_ui.layout_draft.clone().or_else(|| projection.layout.as_ref().map(|state| state.input.layout.clone()))
             .ok_or_else(|| "Add a typed Foundation placement before saving a layout.".to_owned())?;
@@ -3304,7 +3304,7 @@ impl App {
                 }
             }
         }
-        Ok(ai_revit_core::GeoFoundationLayoutInput { layout, ground_links, bedding_assumptions })
+        Ok(ai_cad_core::GeoFoundationLayoutInput { layout, ground_links, bedding_assumptions })
     }
 
     fn geo_foundation_render_options(&self) -> gf_render::GeoRenderOptions {
@@ -3322,7 +3322,7 @@ impl App {
         }
     }
 
-    fn geo_foundation_render_context(&self) -> Result<(gf_api::GfProjection, gf_render::GeoRenderOptions, Option<(ai_revit_core::EngineeringSnapshotId, ai_revit_core::GeoFoundationAnalysisSnapshot, ai_revit_core::EngineeringSnapshotStatus)>), String> {
+    fn geo_foundation_render_context(&self) -> Result<(gf_api::GfProjection, gf_render::GeoRenderOptions, Option<(ai_cad_core::EngineeringSnapshotId, ai_cad_core::GeoFoundationAnalysisSnapshot, ai_cad_core::EngineeringSnapshotStatus)>), String> {
         if self.geo_foundation_ui.draft_dirty || self.geo_foundation_ui.layout_dirty || self.geo_foundation_ui.binding_stale {
             return Err("STALE_SOURCE · unapplied or stale GEO/Foundation draft suppresses rendered results".into());
         }
@@ -3341,7 +3341,7 @@ impl App {
         &self,
         projection: &gf_api::GfProjection,
         options: &gf_render::GeoRenderOptions,
-        foundation_snapshot: Option<&(ai_revit_core::EngineeringSnapshotId, ai_revit_core::GeoFoundationAnalysisSnapshot, ai_revit_core::EngineeringSnapshotStatus)>,
+        foundation_snapshot: Option<&(ai_cad_core::EngineeringSnapshotId, ai_cad_core::GeoFoundationAnalysisSnapshot, ai_cad_core::EngineeringSnapshotStatus)>,
     ) -> String {
         let geo = projection.selected_snapshot.as_ref().map(|snapshot| format!(
             "{}:{}:{:?}:{}:{}",
@@ -3697,7 +3697,7 @@ impl App {
             Some(gf_render::GeoPick::FoundationCell { foundation_id, .. }) => {
                 self.geo_foundation_ui.selected_foundation = Some(foundation_id.to_string());
                 self.geo_foundation_ui.selected_foundation_snapshot = self.geo_foundation_ui.projection.as_ref().and_then(|projection| {
-                    projection.foundation_snapshots.iter().find(|(_, snapshot, status)| snapshot.input.effective_input.foundation_id == foundation_id && *status == ai_revit_core::EngineeringSnapshotStatus::Current)
+                    projection.foundation_snapshots.iter().find(|(_, snapshot, status)| snapshot.input.effective_input.foundation_id == foundation_id && *status == ai_cad_core::EngineeringSnapshotStatus::Current)
                         .map(|(id, _, _)| *id)
                 });
                 self.geo_foundation_ui.active_tab = GeoFoundationTab::Model;

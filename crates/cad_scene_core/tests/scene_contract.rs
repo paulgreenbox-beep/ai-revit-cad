@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_WALL_CLASS_ID, Command, Document, ElementKind, GeoFoundationCommand, OpeningSpec,
     Point2, StructuralConfiguratorCommand, WallSpec, geo_foundation_demo_commands,
 };
-use ai_revit_geometry::GeometryCache;
+use ai_cad_geometry::GeometryCache;
 use cad_scene_core::{
     ClashInclusion, FitTarget, FoundationOrigin, GeoSourceKind, SceneBuildOptions, SceneLimits,
     SceneObjectRole, SourceIdentity, StructuralSourceKind, build_document_scene, build_scene,
@@ -16,7 +16,7 @@ fn commit_commands(
     document: &mut Document,
     command_id: &str,
     commands: impl IntoIterator<Item = Command>,
-) -> ai_revit_core::CommitReceipt {
+) -> ai_cad_core::CommitReceipt {
     let mut transaction = document.begin_transaction(command_id, document.revision());
     for command in commands {
         transaction.push(command);

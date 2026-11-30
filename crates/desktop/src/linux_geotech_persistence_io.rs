@@ -314,17 +314,17 @@ mod tests {
         }
     }
     #[test] fn fifo_child_probe() {
-        if let Ok(case)=std::env::var("AI_REVIT_SOURCE13_FIFO_CHILD") {
+        if let Ok(case)=std::env::var("AI_CAD_SOURCE13_FIFO_CHILD") {
             run_fifo_case(&case);println!("SOURCE13_FIFO_CASE_PASSED:{case}:END");
         }
     }
     #[test] fn fifo_input_stage_output_refuse_under_finite_owned_child_deadline() {
         use std::{process::{Command,Stdio},time::{Duration,Instant}};
-        assert!(std::env::var_os("AI_REVIT_SOURCE13_FIFO_CHILD").is_none());
+        assert!(std::env::var_os("AI_CAD_SOURCE13_FIFO_CHILD").is_none());
         for case in ["input","stage","output"] {
             let child=Command::new(std::env::current_exe().unwrap())
                 .args(["--exact","linux_geotech_persistence_io::tests::fifo_child_probe","--nocapture","--test-threads=1"])
-                .env("AI_REVIT_SOURCE13_FIFO_CHILD",case).stdout(Stdio::piped()).spawn().unwrap();
+                .env("AI_CAD_SOURCE13_FIFO_CHILD",case).stdout(Stdio::piped()).spawn().unwrap();
             let mut owned=OwnedFifoProbe(child);let deadline=Instant::now()+Duration::from_secs(2);
             loop {
                 // The original absolute deadline is never renewed by a poll.

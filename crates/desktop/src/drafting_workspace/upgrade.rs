@@ -279,7 +279,7 @@ impl App {
             let document = self.document.as_mut().ok_or("Нет документа")?;
             require_ui_intent(&source, document, drawing, self.api_document_generation)?;
             let mut transaction = document.begin_transaction(command_id, source.document_revision);
-            transaction.push(Command::Cad(ai_revit_core::CadCommand::CreateDimension {
+            transaction.push(Command::Cad(ai_cad_core::CadCommand::CreateDimension {
                 name: "Линейный размер".into(),
                 drawing_id: drawing,
                 dimension,
@@ -556,7 +556,7 @@ fn add_saved_dimension_overlay(
     layer: &mut AnalysisCanvasLayer,
     camera: &Camera2D,
     snapshot: &DraftSnapshot,
-    id: ai_revit_core::LinearDimensionId,
+    id: ai_cad_core::LinearDimensionId,
     dimension: &LinearDimension,
 ) {
     match drafting_core::resolve_linear_dimension(snapshot, dimension) {
@@ -626,7 +626,7 @@ mod upgrade_regressions {
         document: &mut Document,
         name: &str,
         commands: Vec<Command>,
-    ) -> ai_revit_core::CommitReceipt {
+    ) -> ai_cad_core::CommitReceipt {
         let mut transaction = document.begin_transaction(name, document.revision());
         for command in commands {
             transaction.push(command);
@@ -725,7 +725,7 @@ mod upgrade_regressions {
         commit(
             &mut document,
             "dimension",
-            vec![Command::Cad(ai_revit_core::CadCommand::CreateDimension {
+            vec![Command::Cad(ai_cad_core::CadCommand::CreateDimension {
                 name: "Length".into(),
                 drawing_id: drawing,
                 dimension,
@@ -898,7 +898,7 @@ mod upgrade_regressions {
             &mut layer,
             &Camera2D::default(),
             &document.snapshot(drawing).unwrap(),
-            ai_revit_core::LinearDimensionId::new(17),
+            ai_cad_core::LinearDimensionId::new(17),
             &dimension,
         );
         assert!(layer.segments.is_empty());

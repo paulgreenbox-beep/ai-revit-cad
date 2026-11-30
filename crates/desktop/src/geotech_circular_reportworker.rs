@@ -2,7 +2,7 @@
 //! Serialized limits bound admission/output, not total allocations or process RSS.
 use crate::{circular_host::HostContext, circular_jobs as jobs};
 use crate::geotech_circular_archive_view::{self as archive_view, ArchiveInspection, ArchiveKey};
-use ai_revit_core::{
+use ai_cad_core::{
     Document,
     engineering::{AnalysisCaseId, GroundSectionId},
 };
@@ -175,7 +175,7 @@ impl CircularReportWorker {
         inspect: F,
     ) -> Result<u64, ReportWorkError>
     where
-        F: FnOnce(AnalysisCaseId, Option<ai_revit_core::CircularSnapshotInspection>)
+        F: FnOnce(AnalysisCaseId, Option<ai_cad_core::CircularSnapshotInspection>)
             -> Result<ArchiveInspection, String> + Send + 'static,
     {
         if !self.shutting_down
@@ -443,7 +443,7 @@ mod tests {
     use super::*;
     use std::sync::{Barrier, Mutex};
     fn archived_document() -> (Document, HostContext, AnalysisCaseId) {
-        let fixtures = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures();
+        let fixtures = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures();
         let document = Document::open(fixtures.join("specified.native4.json")).unwrap();
         let id = *document.circular_cases().keys().next().unwrap();
         let context = HostContext { session_id: "archive-worker-test".into(), open_generation: crate::circular_host::DecimalU64(4) };
@@ -567,7 +567,7 @@ mod tests {
     }
 
     fn fixture() -> (ReportKey, ReportBundle) {
-        let path = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures()
+        let path = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures()
             .join("specified.archive.json");
         let archive = geotech_report::decode_archive(
             &std::fs::read(path).expect("explicitly generated specified archive"),
@@ -740,7 +740,7 @@ mod tests {
     }
 
     fn saved_evidence_from_archive(name: &str) -> ReportEvidence {
-        let fixtures = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures();
+        let fixtures = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures();
         let bytes = std::fs::read(fixtures.join(name)).expect("explicitly generated archive");
         geotech_report::decode_archive(&bytes, geotech_report::ReportLimits::default())
             .expect("saved report archive fixture decodes")

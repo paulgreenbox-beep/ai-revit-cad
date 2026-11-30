@@ -1,5 +1,5 @@
 //! Captured native BIM editor authority and its single transaction boundary.
-use ai_revit_core::{ClassId, Command, CommitReceipt, Document, ElementId, EntityRef, PropertyId, TypeId};
+use ai_cad_core::{ClassId, Command, CommitReceipt, Document, ElementId, EntityRef, PropertyId, TypeId};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -110,7 +110,7 @@ pub(super) fn commit_editor_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{PropertyDef, PropertyType, PropertyValue, Unit, BUILTIN_WALL_CLASS_ID};
+    use ai_cad_core::{PropertyDef, PropertyType, PropertyValue, Unit, BUILTIN_WALL_CLASS_ID};
     use std::collections::BTreeMap;
 
     fn execute(document: &mut Document, id: &str, commands: Vec<Command>) -> CommitReceipt {

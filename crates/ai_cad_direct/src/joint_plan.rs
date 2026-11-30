@@ -6,7 +6,7 @@
 //! `Commit` returns the staged native document and Core's actual receipts only
 //! after the complete plan succeeds. Neither mode computes forces or analysis.
 
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, JointGeometryOptions, JointGeometrySnapshot, JointPreviewBinding,
 };
 use cad_command_core::{AppliedBatch, COMMAND_BATCH_VERSION, CommandBatch, document_fingerprint};
@@ -223,7 +223,7 @@ fn valid_fingerprint(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::StructuralConfiguratorCommand;
+    use ai_cad_core::StructuralConfiguratorCommand;
     use km_joint_core::{
         ComponentKey, ConnectedMemberRef, ContactEndpoint, DeclaredContact,
         JointComponentDefinition, JointDefinition, JointFamily, JointFrameBinding,
@@ -237,7 +237,7 @@ mod tests {
     };
 
     fn source_document() -> Document {
-        let mut commands = ai_revit_core::geo_foundation_demo_commands().unwrap();
+        let mut commands = ai_cad_core::geo_foundation_demo_commands().unwrap();
         for command in &mut commands {
             if let Command::StructuralConfigurator(
                 StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { building, .. },

@@ -5,7 +5,7 @@ use crate::drafting_canvas::{
     PointerPhase,
 };
 use crate::geotech_render::GeotechRender;
-use ai_revit_core::engineering::AnalysisCaseId;
+use ai_cad_core::engineering::AnalysisCaseId;
 use drafting_core::{Camera2D, Point2 as DraftPoint};
 use geotech_core::{
     AnalysisConditions, CandidateSearchResult, CandidateSearchSpec, InputUnits, Section2D,

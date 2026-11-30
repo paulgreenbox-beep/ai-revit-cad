@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 pub fn discover_converter_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Some(path) = std::env::var_os("AI_REVIT_ODA_CONVERTER") {
+    if let Some(path) = std::env::var_os("AI_CAD_ODA_CONVERTER") {
         consider(Path::new(&path), &mut found);
     }
     #[cfg(windows)]

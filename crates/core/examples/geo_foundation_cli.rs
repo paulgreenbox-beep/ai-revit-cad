@@ -1,6 +1,6 @@
 //! Bounded ordinary CLI over the same typed Document commands as the UI.
 //! Successful requests do not imply native or engineering acceptance.
-use ai_revit_core::*;
+use ai_cad_core::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -150,7 +150,7 @@ fn read_request() -> Result<Request> {
     serde_json::from_slice(&bytes).map_err(err)
 }
 fn identity() -> Result<SourceIdentity> {
-    let compiled = option_env!("AI_REVIT_GF_COMPILED_SOURCE_MANIFEST_SHA256")
+    let compiled = option_env!("AI_CAD_GF_COMPILED_SOURCE_MANIFEST_SHA256")
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(str::to_owned);
     let mut f = File::open(env::current_exe().map_err(err)?).map_err(err)?;
@@ -358,8 +358,8 @@ fn summary(document: &Document) -> Result<Value> {
     )
 }
 fn checked_output(requested: &str, input: Option<&Path>) -> Result<PathBuf> {
-    let root = env::var_os("AI_REVIT_GF_OUTPUT_ROOT")
-        .ok_or("AI_REVIT_GF_OUTPUT_ROOT is required for saves")?;
+    let root = env::var_os("AI_CAD_GF_OUTPUT_ROOT")
+        .ok_or("AI_CAD_GF_OUTPUT_ROOT is required for saves")?;
     let root = fs::canonicalize(root).map_err(err)?;
     if !root.is_dir() {
         return Err("output root must be an existing directory".into());

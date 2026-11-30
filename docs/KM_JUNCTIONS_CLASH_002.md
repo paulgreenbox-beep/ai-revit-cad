@@ -43,7 +43,7 @@ preserved. Available host RAM is neither queried nor an admission threshold.
 
 ## Restricted headless authoring
 
-`ai-revit-direct emit-km ACTION project.native.json request.json` writes a new
+`ai-cad-direct emit-km ACTION project.native.json request.json` writes a new
 typed request without editing its input. Actions: `inspect`, `admit`, `preview`,
 `joints`, `height`, `undo`, `redo`. `run request.json --output NEW_DIRECTORY
 --source-manifest manifest.json` executes on an isolated document copy. Source

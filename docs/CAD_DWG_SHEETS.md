@@ -62,7 +62,7 @@ review, as described in THIRD_PARTY_NOTICES. There is no bundled converter or
 direct licensed SDK backend.
 
 An explicit search action lists candidate files from a bounded, nonrecursive
-scan of standard installation locations or `AI_REVIT_ODA_CONVERTER`. Discovery
+scan of standard installation locations or `AI_CAD_ODA_CONVERTER`. Discovery
 does not execute candidates or prove ODA provenance. Multiple results require
 an explicit path selection; conversion never searches for an executable.
 
@@ -99,9 +99,9 @@ well as implementation/manifests, and rejects reparse content and an unclean
 SDK. The baseline `validation.json` retains the historical v1 scope unchanged.
 
     cargo test --offline --locked -p drawing_sheets -p drafting_interop -p cad_interop -j1 -- --test-threads=1
-    cargo test --offline --locked -p ai_revit_core --lib -j1 -- --test-threads=1
-    cargo build --offline --locked -p ai_revit_core --example sheets_native_roundtrip -j1
-    cargo build --offline --locked -p ai_revit_desktop --bin ai_revit_desktop -j1
+    cargo test --offline --locked -p ai_cad_core --lib -j1 -- --test-threads=1
+    cargo build --offline --locked -p ai_cad_core --example sheets_native_roundtrip -j1
+    cargo build --offline --locked -p ai_cad_desktop --bin ai_cad_desktop -j1
 
 Run `sheets_native_roundtrip create project.json first.pdf`, then launch a new
 process with `open project.json reopened.pdf`. The example refuses existing

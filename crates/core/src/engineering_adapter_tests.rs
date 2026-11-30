@@ -21,7 +21,7 @@ fn compare(
 ) {
     let old = foundation_structural::legacy_resolve_foundation_input(input, result);
     let new = resolve_foundation_input_via_contracts(input, result);
-    if let Some(root) = std::env::var_os("AI_REVIT_PHASE2_PARITY_OUTPUT_ROOT") {
+    if let Some(root) = std::env::var_os("AI_CAD_PHASE2_PARITY_OUTPUT_ROOT") {
         let root = std::path::PathBuf::from(root).canonicalize().unwrap();
         let encode = |result: &Result<Option<foundation_core::RigidMatInput>, CoreError>| {
             match result {
@@ -39,7 +39,7 @@ fn compare(
         let new_value = encode(&new);
         let record = serde_json::json!({
             "case":case, "pid":std::process::id(),
-            "source_fingerprint":std::env::var("AI_REVIT_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
+            "source_fingerprint":std::env::var("AI_CAD_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
             "input":input, "structural_result":result,
             "foundation_reference_point_f64_bits":input.foundation_reference_point_m.map(f64::to_bits),
             "nonfinite_reproduction":"When JSON represents a nonfinite coordinate as null, reconstruct it from its recorded IEEE754 bits",
@@ -247,7 +247,7 @@ fn phase2_gate21_shadow_preserves_all_successful_self_weight_ledgers() {
             old_result.self_weight_ledger.foundation_weight_added_kn,
             if mode == "include-once" { 900.0 } else { 0.0 }
         );
-        if let Some(root) = std::env::var_os("AI_REVIT_PHASE2_PARITY_OUTPUT_ROOT") {
+        if let Some(root) = std::env::var_os("AI_CAD_PHASE2_PARITY_OUTPUT_ROOT") {
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -257,7 +257,7 @@ fn phase2_gate21_shadow_preserves_all_successful_self_weight_ledgers() {
                 )
                 .unwrap();
             let record = serde_json::json!({"case":mode,"legacy":old_result,"adapter":new_result,
-                "source_fingerprint":std::env::var("AI_REVIT_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
+                "source_fingerprint":std::env::var("AI_CAD_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
                 "scope":"Explicit one-column synthetic numerical ledger fixture; no site or normative approval"});
             std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&record).unwrap())
                 .unwrap();

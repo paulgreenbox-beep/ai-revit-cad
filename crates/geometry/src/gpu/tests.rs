@@ -84,7 +84,7 @@ mod physical {
     fn parse_test_luid(raw: &str) -> [u8; 8] {
         assert!(
             raw.len() == 16 && raw.is_ascii() && raw.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "AI_REVIT_CUDA_TEST_LUID must be exactly 16 hexadecimal characters. Each byte pair is in little-endian order."
+            "AI_CAD_CUDA_TEST_LUID must be exactly 16 hexadecimal characters. Each byte pair is in little-endian order."
         );
         std::array::from_fn(|index| {
             u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16)
@@ -210,11 +210,11 @@ mod physical {
     }
 
     #[test]
-    #[ignore = "requires an explicitly configured Windows NVIDIA adapter LUID in AI_REVIT_CUDA_TEST_LUID"]
+    #[ignore = "requires an explicitly configured Windows NVIDIA adapter LUID in AI_CAD_CUDA_TEST_LUID"]
     fn physical_cuda_qto_and_overlap() {
         let _shutdown_on_exit = ShutdownOnDrop;
-        let luid_text = std::env::var("AI_REVIT_CUDA_TEST_LUID")
-            .expect("set AI_REVIT_CUDA_TEST_LUID to 16 hex characters in little-endian byte order");
+        let luid_text = std::env::var("AI_CAD_CUDA_TEST_LUID")
+            .expect("set AI_CAD_CUDA_TEST_LUID to 16 hex characters in little-endian byte order");
         let luid = parse_test_luid(&luid_text);
         configure_gpu_compute(luid, 1024 * 1024 * 1024);
 

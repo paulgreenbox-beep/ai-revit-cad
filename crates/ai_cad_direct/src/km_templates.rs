@@ -7,7 +7,7 @@
 //! body-construction path. Every recipe is marked synthetic and its declared
 //! contacts remain unverified.
 
-use ai_revit_core::Document;
+use ai_cad_core::Document;
 use km_joint_core::{
     ComponentKey, ConnectedMemberRef, ContactEndpoint, DeclaredContact,
     JointComponentDefinition, JointDefinition, JointFamily, JointFrameBinding,
@@ -1144,7 +1144,7 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{Command, Document, JointGeometryOptions, StructuralConfiguratorCommand};
+    use ai_cad_core::{Command, Document, JointGeometryOptions, StructuralConfiguratorCommand};
     use cad_command_core::{CommandBatch, COMMAND_BATCH_VERSION, apply_batches, document_fingerprint};
     use km_joint_core::JointCommand;
     use structural_configurator::{
@@ -1154,7 +1154,7 @@ mod tests {
     };
 
     fn admitted_source_document() -> Document {
-        let mut commands = ai_revit_core::geo_foundation_demo_commands().unwrap();
+        let mut commands = ai_cad_core::geo_foundation_demo_commands().unwrap();
         for command in &mut commands {
             if let Command::StructuralConfigurator(
                 StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { building, .. },

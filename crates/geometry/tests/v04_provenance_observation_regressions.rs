@@ -1,16 +1,16 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_FLOOR_CLASS_ID, BUILTIN_SPACE_CLASS_ID, BUILTIN_WALL_CLASS_ID, Command, DeleteStrategy,
     Document, ElementId, ElementKind, EntityRef, FloorSpec, OpeningSpec, Point2, PropertyDef,
     PropertySource, PropertyType, PropertyValue, SpaceSpec, WallSpec,
 };
-use ai_revit_geometry::{GeometryCache, object_id_for, project_dirty_document};
+use ai_cad_geometry::{GeometryCache, object_id_for, project_dirty_document};
 use std::collections::BTreeMap;
 
 fn execute(
     document: &mut Document,
     command_id: &str,
     commands: Vec<Command>,
-) -> ai_revit_core::CommitReceipt {
+) -> ai_cad_core::CommitReceipt {
     let mut transaction = document.begin_transaction(command_id, document.revision());
     for command in commands {
         transaction.push(command);

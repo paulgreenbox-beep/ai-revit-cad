@@ -92,7 +92,7 @@ pub(crate) fn resolve_foundation_input_via_contracts(
                         reaction.force_moment[5],
                     ])?,
                     LoadSourceIdentity::try_new(
-                        format!("ai_revit_core.resolve_foundation_input:{input_fingerprint}"),
+                        format!("ai_cad_core.resolve_foundation_input:{input_fingerprint}"),
                         source_id.clone(),
                     )?,
                 )

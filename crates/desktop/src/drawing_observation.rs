@@ -5,7 +5,7 @@
 //! serialized only for the requested page or a single inspected entity.
 
 use super::*;
-use ai_revit_core::{DraftEntityId, DrawingId, ImportAssetId};
+use ai_cad_core::{DraftEntityId, DrawingId, ImportAssetId};
 use drafting_core::{DraftDrawing, DraftEntity, DraftLayer, LayerId};
 use serde_json::{Value, json};
 

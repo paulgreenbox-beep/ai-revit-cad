@@ -1,7 +1,7 @@
 //! Compact read-only BIM observation. Geometry is read from the derived cache.
 use super::*;
-use ai_revit_core::{EntityRef, LevelId, RelationshipId, RelationshipType, TypeId};
-use ai_revit_geometry::GeometryStatusKind;
+use ai_cad_core::{EntityRef, LevelId, RelationshipId, RelationshipType, TypeId};
+use ai_cad_geometry::GeometryStatusKind;
 use serde_json::{Value, json};
 
 impl App {

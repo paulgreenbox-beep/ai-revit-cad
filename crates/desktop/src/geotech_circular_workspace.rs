@@ -16,7 +16,7 @@ use crate::{
     },
     viewport::CadViewportWidgetRefExt,
 };
-use ai_revit_core::{
+use ai_cad_core::{
     Document,
     engineering::{AnalysisCaseId, CircularAnalysisCase, GroundSection, GroundSectionId},
 };

@@ -1182,7 +1182,7 @@ impl App {
                 self.foundation_structural_commit(cx, "foundation-structural-analysis", command);
             }
             Err(error) => {
-                let status = if error.contains("AI_REVIT_FS_")
+                let status = if error.contains("AI_CAD_FS_")
                     || error.contains("compiled source binding")
                     || error.contains("running executable SHA-256")
                     || error.contains("source manifest SHA-256")

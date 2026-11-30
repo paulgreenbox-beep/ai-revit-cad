@@ -9,4 +9,4 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 drafting_core.workspace = true
-ttf-parser = { path = "../../.deps/makepad/libs/ttf-parser", version = "=0.24.1" }
+ttf-parser.workspace = true

@@ -1,7 +1,7 @@
 //! Read-only observations of derived geometry. No mesh buffers leave this API.
 use super::*;
 use super::agent_handler::RequestFailure;
-use ai_revit_geometry::{SectionPlane, QuantityGrouping, SpatialQuery};
+use ai_cad_geometry::{SectionPlane, QuantityGrouping, SpatialQuery};
 use viewer_core::Aabb;
 
 impl App {

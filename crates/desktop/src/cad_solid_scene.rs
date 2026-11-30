@@ -1,6 +1,6 @@
 //! Derived 3D display for Core-owned solid features. No mesh is persisted here.
 use super::*;
-use ai_revit_core::{ElementId, SolidFeatureDefinition, SolidFeatureId};
+use ai_cad_core::{ElementId, SolidFeatureDefinition, SolidFeatureId};
 use solid_core::{OcctBackend, SolidGeometryBackend, TessellationOptions, TriangleMesh};
 use std::collections::{BTreeMap, BTreeSet};
 use viewer_core::{Mesh, ObjectId, Scene, SceneObject, SceneOwnerToken, Triangle};
@@ -164,7 +164,7 @@ impl SolidScene {
         occupied.extend(
             document
                 .elements()
-                .map(|element| ai_revit_geometry::object_id_for(element.id)),
+                .map(|element| ai_cad_geometry::object_id_for(element.id)),
         );
         for (feature_id, feature) in document.solid_features() {
             let built = (|| -> Result<Option<Mesh>, String> {
@@ -322,7 +322,7 @@ impl App {
             protected_bim_ids.extend(
                 document
                     .elements()
-                    .map(|element| ai_revit_geometry::object_id_for(element.id)),
+                    .map(|element| ai_cad_geometry::object_id_for(element.id)),
             );
         }
         let widget = self.viewport_widget(cx);
@@ -416,7 +416,7 @@ mod tests {
     }
 
     fn create_core_box_feature(document: &mut Document) -> SolidFeatureId {
-        let definition = ai_revit_core::SolidFeatureDefinition::Primitive {
+        let definition = ai_cad_core::SolidFeatureDefinition::Primitive {
             recipe: solid_core::SolidRecipe::Box {
                 origin_m: [0.0; 3],
                 size_m: [2.0; 3],
@@ -424,7 +424,7 @@ mod tests {
         };
         let transaction = document
             .begin_transaction("solid-scene-source-test", document.revision())
-            .with(Command::Cad(ai_revit_core::CadCommand::CreateSolidFeature {
+            .with(Command::Cad(ai_cad_core::CadCommand::CreateSolidFeature {
                 name: "Scene source box".into(),
                 definition,
             }));
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn remove_owned_removes_exact_mesh_and_protects_current_bim_id() {
-        let bim_id = ai_revit_geometry::object_id_for(ElementId::new(700));
+        let bim_id = ai_cad_geometry::object_id_for(ElementId::new(700));
         let owned_id = if bim_id == 1 { 2 } else { 1 };
         let mut overlay = SolidScene::default();
         let mut scene = Scene::new();

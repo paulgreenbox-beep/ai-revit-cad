@@ -6,8 +6,8 @@ license.workspace = true
 
 [dependencies]
 km_joint_core.workspace = true
-ai_revit_core.workspace = true
-ai_revit_geometry.workspace = true
+ai_cad_core.workspace = true
+ai_cad_geometry.workspace = true
 viewer_core.workspace = true
 structural_configurator.workspace = true
 structural_core.workspace = true

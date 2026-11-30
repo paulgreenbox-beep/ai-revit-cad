@@ -2,7 +2,7 @@
 //! the existing owned report worker; navigation reads this immutable cache.
 //! No solver, current-job receipt, persistence authority or engineering approval.
 use crate::circular_host::HostContext;
-use ai_revit_core::{
+use ai_cad_core::{
     CircularCalculationSnapshot, CircularSnapshotInspection, Document,
     engineering::AnalysisCaseId,
 };
@@ -284,10 +284,10 @@ pub(super) fn inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{Command, EngineeringCommand};
+    use ai_cad_core::{Command, EngineeringCommand};
 
     pub(super) fn fixture_document(name: &str) -> Document {
-        let path = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures().join(name);
+        let path = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures().join(name);
         Document::open(path).unwrap_or_else(|error| panic!("saved fixture {name}: {error}"))
     }
 

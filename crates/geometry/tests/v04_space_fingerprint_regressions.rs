@@ -1,8 +1,8 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_FLOOR_CLASS_ID, BUILTIN_SPACE_CLASS_ID, Command, Document, ElementId, ElementKind,
     FloorSpec, Point2, SpaceSpec,
 };
-use ai_revit_geometry::GeometryCache;
+use ai_cad_geometry::GeometryCache;
 use std::collections::BTreeMap;
 
 fn boundary(width: f64, depth: f64) -> Vec<Point2> {

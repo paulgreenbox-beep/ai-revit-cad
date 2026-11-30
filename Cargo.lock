@@ -13,7 +13,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "ai_revit_core"
+name = "ai_cad_core"
 version = "0.5.1"
 dependencies = [
  "drafting_core",
@@ -36,11 +36,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai_revit_desktop"
+name = "ai_cad_desktop"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
- "ai_revit_geometry",
+ "ai_cad_core",
+ "ai_cad_geometry",
  "cad_interop",
  "drafting_core",
  "drafting_interop",
@@ -66,11 +66,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai_revit_direct"
+name = "ai_cad_direct"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
- "ai_revit_geometry",
+ "ai_cad_core",
+ "ai_cad_geometry",
  "cad_command_core",
  "cad_render_core",
  "cad_scene_core",
@@ -87,10 +87,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai_revit_geometry"
+name = "ai_cad_geometry"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
+ "ai_cad_core",
  "serde",
  "serde_json",
  "viewer_core",
@@ -139,7 +139,7 @@ version = "1.5.0"
 name = "cad_command_core"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
+ "ai_cad_core",
  "serde",
  "serde_json",
  "sha2",
@@ -184,8 +184,8 @@ dependencies = [
 name = "cad_scene_core"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
- "ai_revit_geometry",
+ "ai_cad_core",
+ "ai_cad_geometry",
  "drafting_core",
  "foundation_core",
  "geo_core",
@@ -535,7 +535,7 @@ dependencies = [
 name = "geotech_host"
 version = "0.5.1"
 dependencies = [
- "ai_revit_core",
+ "ai_cad_core",
  "geotech_core",
  "geotech_jobs",
  "serde",

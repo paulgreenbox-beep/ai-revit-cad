@@ -1,0 +1,30 @@
+name: Public checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.97.1 --profile minimal
+      - name: Prepare the public Makepad SDK
+        shell: pwsh
+        run: ./tools/bootstrap-makepad.ps1
+      - name: Test core and format contracts
+        run: cargo +1.97.1 test --locked -p ai_cad_core -p cad_interop -p drawing_sheets -p navisworks_bridge --lib
+      - name: Check desktop and headless applications
+        run: cargo +1.97.1 check --locked -p ai_cad_desktop -p ai_cad_direct
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: Build the DWG worker
+        run: dotnet build tools/dwg-worker/AiCad.DwgWorker.csproj --configuration Release -p:RestoreLockedMode=true

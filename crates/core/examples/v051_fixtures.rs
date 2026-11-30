@@ -1,7 +1,7 @@
 //! Reproducible v0.5.1 workload recipes through unchanged authoritative Core.
 //! Writes only create_new files beneath a caller-supplied absolute output root.
 //! Generation and Core round trips are not native, GPU, QTO or release acceptance.
-use ai_revit_core::*;
+use ai_cad_core::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

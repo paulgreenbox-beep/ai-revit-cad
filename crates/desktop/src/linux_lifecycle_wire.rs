@@ -467,7 +467,7 @@ pub fn initialize_trusted() -> Result<()> {
     let process = ProcessLease::attest(std::process::id(), deadline)?;
     let observed = process.checked_identity(deadline)?;
     bootstrap.bind(&observed, WindowKey { index: 0, generation: 0 })?;
-    if let Ok(port) = std::env::var("AI_REVIT_API_PORT") { ensure(port == "48728", "LIFECYCLE_PORT_OVERRIDE_REFUSED")?; }
+    if let Ok(port) = std::env::var("AI_CAD_API_PORT") { ensure(port == "48728", "LIFECYCLE_PORT_OVERRIDE_REFUSED")?; }
     for name in ["initial-lifecycle.json", "lifecycle-error.json", "lifecycle-close-dispatched.json", "lifecycle-window-closed.json",
                  "client-started.json", "client-commit-send-started.json", "client-result.json", "client-attestation-started.json"] {
         ensure(fs::symlink_metadata(Path::new(ROOT).join(name)).is_err(), "LIFECYCLE_STALE_OUTPUT")?;

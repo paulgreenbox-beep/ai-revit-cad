@@ -295,17 +295,17 @@ mod tests {
         if !matches!(self.0.try_wait(),Ok(Some(_))){let _=self.0.kill();let _=self.0.wait();}
     }}
     #[test]fn owned_update_fifo_child_probe(){
-        if let Ok(case)=std::env::var("AI_REVIT_SOURCE13_UPDATE_FIFO_CHILD"){
+        if let Ok(case)=std::env::var("AI_CAD_SOURCE13_UPDATE_FIFO_CHILD"){
             fifo_case(&case);println!("SOURCE13_UPDATE_FIFO_PASSED:{case}:END");
         }
     }
     #[test]fn owned_update_fifo_counterexamples_have_one_absolute_child_deadline(){
         use std::{process::{Command,Stdio},time::{Duration,Instant}};
-        assert!(std::env::var_os("AI_REVIT_SOURCE13_UPDATE_FIFO_CHILD").is_none());
+        assert!(std::env::var_os("AI_CAD_SOURCE13_UPDATE_FIFO_CHILD").is_none());
         for case in ["output_before","previous_before_verify","previous_after_exchange","output_after_exchange","previous_at_exchange"]{
             let child=Command::new(std::env::current_exe().unwrap())
                 .args(["--exact","linux_geotech_persistence_io::owned_update::tests::owned_update_fifo_child_probe","--nocapture","--test-threads=1"])
-                .env("AI_REVIT_SOURCE13_UPDATE_FIFO_CHILD",case).stdout(Stdio::piped()).spawn().unwrap();
+                .env("AI_CAD_SOURCE13_UPDATE_FIFO_CHILD",case).stdout(Stdio::piped()).spawn().unwrap();
             let mut owned=OwnedFifoChild(child);let deadline=Instant::now()+Duration::from_secs(2);
             loop{
                 assert!(Instant::now()<deadline,"owned Update FIFO {case}: deadline before poll");
