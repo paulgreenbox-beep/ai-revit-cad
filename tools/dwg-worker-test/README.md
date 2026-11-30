@@ -5,9 +5,9 @@ This tool creates a synthetic AC1032 DWG in a dedicated output directory. The te
 1. Build `AiRevit.DwgExportFixture.csproj` with the .NET 10 SDK and the package lock. Create separate empty `dwg` and `dxf` directories.
 2. Run the built `AiRevit.DwgExportFixture.dll` with the absolute `dwg` directory path. The file is named `synthetic-mit-export.dwg`.
 3. For the optional independent comparison, run a separately installed ODA File Converter 27.9 with arguments `<dwg-directory> <dxf-directory> ACAD2018 DXF 0 0 synthetic-mit-export.dwg`. Use only the synthetic file in these directories.
-4. Run `Verify-OdaDxf.ps1 -Dxf <dxf-directory>/synthetic-mit-export.dxf -Receipt <new-receipt-path>` with PowerShell. The script checks raw DXF groups against authored values, using neither ACadSharp nor the AI Revit importer.
+4. Run `Verify-OdaDxf.ps1 -Dxf <dxf-directory>/synthetic-mit-export.dxf -Receipt <new-receipt-path>` with PowerShell. The script checks raw DXF groups against authored values, using neither ACadSharp nor the AI CAD importer.
 
-The assertions cover model and layout records, length units, line and curve geometry, a closed polyline with a bulge, block placement and attribute ownership, text, an aligned dimension, and a solid hatch boundary. ODA is a local verification tool for this fixture. It is not required by the worker. These checks establish only the synthetic export subset. AI Revit's ACadSharp reader does not enable editing or writing source DWGs.
+The assertions cover model and layout records, length units, line and curve geometry, a closed polyline with a bulge, block placement and attribute ownership, text, an aligned dimension, and a solid hatch boundary. ODA is a local verification tool for this fixture. It is not required by the worker. These checks establish only the synthetic export subset. AI CAD's ACadSharp reader does not enable editing or writing source DWGs.
 
 ## Viewport projection fixture
 

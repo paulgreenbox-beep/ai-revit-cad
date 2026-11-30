@@ -8,7 +8,7 @@ use super::App;
 use crate::drafting_canvas::DraftingCanvasWidgetRefExt;
 use crate::structural_configurator_render::{ScLoadTarget, ScPick};
 use crate::viewport::CadViewportWidgetRefExt;
-use ai_revit_core::{
+use ai_cad_core::{
     Command, ConfiguratorAnalysisReadiness, ConfiguratorAnalysisRequest,
     ConfiguratorAnalysisSnapshot, Document, EngineeringSnapshotStatus, EngineeringSourceIdentity,
     StructuralConfiguratorCommand,
@@ -112,7 +112,7 @@ pub(super) fn projection(document: &Document, epoch: u64) -> Result<Option<ScPro
         .rev()
         .find(|(id, _)| document.configured_snapshot_status(*id) == Some(EngineeringSnapshotStatus::Current))
         .map(|(_, snapshot)| snapshot.clone());
-    let readiness = ai_revit_core::configured_analysis_readiness(
+    let readiness = ai_cad_core::configured_analysis_readiness(
         current,
         &ConfiguratorAnalysisRequest::WholeBuilding,
     )
@@ -254,7 +254,7 @@ fn readiness_name(readiness: &ConfiguratorAnalysisReadiness) -> &'static str {
 /// Uses the shared fixture's coordinates and defaults explicitly authorized for
 /// its common synthetic raft. No section parameters are copied into the UI.
 fn demo_command() -> Result<Command, String> {
-    let (building, foundation_groups) = ai_revit_core::configured_fixture_input(
+    let (building, foundation_groups) = ai_cad_core::configured_fixture_input(
         structural_configurator::FixtureKind::SteppedConnected,
     )
     .map_err(|error| error.to_string())?;
@@ -324,12 +324,12 @@ impl App {
                     }
                     None => ConfiguratorAnalysisRequest::WholeBuilding,
                 };
-                let readiness = ai_revit_core::configured_analysis_readiness(current, &request)
+                let readiness = ai_cad_core::configured_analysis_readiness(current, &request)
                     .map_err(|error| error.to_string())?;
                 if !matches!(&readiness, ConfiguratorAnalysisReadiness::Ready { .. }) {
                     return Err(format!("{}: {readiness:?}", readiness_name(&readiness)));
                 }
-                let snapshot = ai_revit_core::analyze_configured_building(
+                let snapshot = ai_cad_core::analyze_configured_building(
                     current,
                     request,
                     producer_from_environment()?,
@@ -351,28 +351,28 @@ impl App {
 /// Bind this executable's compiled source pin to the current runtime receipt.
 /// The optional executable value is only a guard; the actual hash is always saved.
 fn producer_from_environment() -> Result<EngineeringSourceIdentity, String> {
-    let compiled = option_env!("AI_REVIT_SC_COMPILED_SOURCE_MANIFEST_SHA256").ok_or_else(|| {
-        "AI_REVIT_SC_COMPILED_SOURCE_MANIFEST_SHA256 was not bound at compile time".to_owned()
+    let compiled = option_env!("AI_CAD_SC_COMPILED_SOURCE_MANIFEST_SHA256").ok_or_else(|| {
+        "AI_CAD_SC_COMPILED_SOURCE_MANIFEST_SHA256 was not bound at compile time".to_owned()
     })?;
-    let compiled = normalize_sha256("AI_REVIT_SC_COMPILED_SOURCE_MANIFEST_SHA256", compiled)?;
-    let runtime = env::var("AI_REVIT_SC_SOURCE_MANIFEST_SHA256")
-        .map_err(|_| "AI_REVIT_SC_SOURCE_MANIFEST_SHA256 is required".to_owned())?;
-    let runtime = normalize_sha256("AI_REVIT_SC_SOURCE_MANIFEST_SHA256", &runtime)?;
+    let compiled = normalize_sha256("AI_CAD_SC_COMPILED_SOURCE_MANIFEST_SHA256", compiled)?;
+    let runtime = env::var("AI_CAD_SC_SOURCE_MANIFEST_SHA256")
+        .map_err(|_| "AI_CAD_SC_SOURCE_MANIFEST_SHA256 is required".to_owned())?;
+    let runtime = normalize_sha256("AI_CAD_SC_SOURCE_MANIFEST_SHA256", &runtime)?;
     if runtime != compiled {
         return Err(
             "Runtime source manifest does not match the compiled configurator source pin".into(),
         );
     }
     let actual = current_executable_sha256()?;
-    match env::var("AI_REVIT_SC_EXECUTABLE_SHA256") {
+    match env::var("AI_CAD_SC_EXECUTABLE_SHA256") {
         Ok(expected) if !expected.trim().is_empty() => {
-            if normalize_sha256("AI_REVIT_SC_EXECUTABLE_SHA256", &expected)? != actual {
-                return Err("Running executable differs from AI_REVIT_SC_EXECUTABLE_SHA256".into());
+            if normalize_sha256("AI_CAD_SC_EXECUTABLE_SHA256", &expected)? != actual {
+                return Err("Running executable differs from AI_CAD_SC_EXECUTABLE_SHA256".into());
             }
         }
         Ok(_) | Err(env::VarError::NotPresent) => {}
         Err(env::VarError::NotUnicode(_)) => {
-            return Err("AI_REVIT_SC_EXECUTABLE_SHA256 must be Unicode SHA-256 hex".into())
+            return Err("AI_CAD_SC_EXECUTABLE_SHA256 must be Unicode SHA-256 hex".into())
         }
     }
     Ok(EngineeringSourceIdentity {

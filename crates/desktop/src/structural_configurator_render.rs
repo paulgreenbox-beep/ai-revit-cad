@@ -1613,7 +1613,7 @@ struct PendingOverlay {
 pub fn apply_analysis_snapshot(
     scene: &mut ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     mode: ScViewMode,
 ) -> Result<(), String> {
     apply_analysis_snapshot_with_scale(scene, building, snapshot, mode, 1.0)
@@ -1627,7 +1627,7 @@ pub fn apply_analysis_snapshot(
 pub fn apply_analysis_snapshot_with_scale(
     scene: &mut ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     mode: ScViewMode,
     deformation_scale: f64,
 ) -> Result<(), String> {
@@ -1818,7 +1818,7 @@ fn queue_overlay(
 
 fn commit_analysis_overlay(
     scene: &mut ScRenderScene,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     mode: ScViewMode,
     pending: Vec<PendingOverlay>,
     mut status: Vec<String>,
@@ -1934,7 +1934,7 @@ fn overlay_symbol_radius(scene: &ScRenderScene) -> f64 {
 fn build_deformation_overlay(
     scene: &ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     deformation_scale: f64,
     pending: &mut Vec<PendingOverlay>,
     pending_ids: &mut BTreeSet<ObjectId>,
@@ -2180,7 +2180,7 @@ fn cone_mesh(base: Vec3, tip: Vec3, radius: f64, segments: usize) -> Result<Vec<
 }
 
 fn selected_load_cases<'a>(
-    snapshot: &'a ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &'a ai_cad_core::ConfiguratorAnalysisSnapshot,
 ) -> Result<Vec<(&'a structural_core::StructuralLoadCase, f64)>, String> {
     let model = &snapshot.structural.input.definition.structural_model;
     let target = snapshot.structural.structural_result.target;
@@ -2256,7 +2256,7 @@ fn receipt_matches_coefficient(received: Option<f64>, expected: f64) -> bool {
 fn build_applied_load_overlay(
     scene: &ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     pending: &mut Vec<PendingOverlay>,
     pending_ids: &mut BTreeSet<ObjectId>,
     pending_triangles: &mut usize,
@@ -2651,7 +2651,7 @@ fn local_to_global(axes: [[f64; 3]; 3], local: [f64; 3]) -> Vec3 {
 fn build_reaction_overlay(
     scene: &ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     pending: &mut Vec<PendingOverlay>,
     pending_ids: &mut BTreeSet<ObjectId>,
     pending_triangles: &mut usize,
@@ -2714,10 +2714,10 @@ fn build_reaction_overlay(
             octahedron(position, overlay_symbol_radius(scene) * 0.55)?
         };
         let ownership = match &reaction.ownership {
-            ai_revit_core::ConfiguredReactionOwnership::Exclusive { section_id } => {
+            ai_cad_core::ConfiguredReactionOwnership::Exclusive { section_id } => {
                 format!("exclusive to section {}", section_id.as_str())
             }
-            ai_revit_core::ConfiguredReactionOwnership::SharedUnallocated => {
+            ai_cad_core::ConfiguredReactionOwnership::SharedUnallocated => {
                 "shared and unallocated; rendered once at the physical support".into()
             }
         };
@@ -2787,7 +2787,7 @@ fn build_reaction_overlay(
 fn build_foundation_overlay(
     scene: &ScRenderScene,
     building: &GeneratedBuilding,
-    snapshot: &ai_revit_core::ConfiguratorAnalysisSnapshot,
+    snapshot: &ai_cad_core::ConfiguratorAnalysisSnapshot,
     pending: &mut Vec<PendingOverlay>,
     pending_ids: &mut BTreeSet<ObjectId>,
     pending_triangles: &mut usize,
@@ -2820,7 +2820,7 @@ fn build_foundation_overlay(
             ));
         }
         let in_scope_owners = scoped_owners(&group.member_section_ids, &snapshot.scope.section_ids);
-        if calculation.status != ai_revit_core::ConfiguredFoundationStatus::Computed {
+        if calculation.status != ai_cad_core::ConfiguredFoundationStatus::Computed {
             held_groups += 1;
             status.push(format!(
                 "FOUNDATION GROUP HOLD {}: source status {:?}; no raft, soil, or pressure geometry was emitted for this group. Failure: {:?}",
@@ -3076,10 +3076,10 @@ fn build_foundation_overlay(
         }
 
         let load_source = match snapshot.structural.input.definition.foundation_load_source {
-            ai_revit_core::FoundationLoadSource::StructuralReactions => {
+            ai_cad_core::FoundationLoadSource::StructuralReactions => {
                 "effective input matched to the saved structural reaction snapshot"
             }
-            ai_revit_core::FoundationLoadSource::ManualSynthetic => {
+            ai_cad_core::FoundationLoadSource::ManualSynthetic => {
                 "manual synthetic effective input"
             }
         };

@@ -1,8 +1,8 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_DOOR_CLASS_ID, BUILTIN_WALL_CLASS_ID, BUILTIN_WINDOW_CLASS_ID, Command, Document,
     ElementId, ElementKind, Point2, PropertyId, PropertyValue, RectangularSpec, Unit, WallSpec,
 };
-use ai_revit_geometry::{
+use ai_cad_geometry::{
     GeometryCache, GeometryErrorCode, GeometryOptions, GeometryStatusKind, object_id_for,
     project_dirty_document, project_dirty_document_into_scene,
 };
@@ -13,7 +13,7 @@ fn execute(
     document: &mut Document,
     id: &str,
     commands: Vec<Command>,
-) -> ai_revit_core::CommitReceipt {
+) -> ai_cad_core::CommitReceipt {
     let mut transaction = document.begin_transaction(id, document.revision());
     for command in commands {
         transaction.push(command);
@@ -523,7 +523,7 @@ fn openings_doors_and_windows_keep_separate_objects_at_their_placements() {
                 .find(|projected| projected.element_id == id)
                 .unwrap()
                 .quality,
-            ai_revit_geometry::GeometryQuality::ApproximateTriangleMesh
+            ai_cad_geometry::GeometryQuality::ApproximateTriangleMesh
         );
     }
 }

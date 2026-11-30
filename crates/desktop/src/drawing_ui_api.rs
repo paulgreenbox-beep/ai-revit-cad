@@ -4,7 +4,7 @@
 use crate::App;
 use crate::drafting_canvas::{CanvasInput, PointerButton, PointerPhase};
 use crate::drafting_controller::Tool;
-use ai_revit_core::{DraftEntityId, DrawingId, ElementId};
+use ai_cad_core::{DraftEntityId, DrawingId, ElementId};
 use drafting_core::{Camera2D, Point2};
 use makepad_widgets::Cx;
 use serde_json::{Value, json};
@@ -17,6 +17,15 @@ pub(super) fn is_read_only(method: &str) -> bool {
         method,
         "drawing.view.state" | "drawing.ui.state" | "drawing.performance"
     )
+}
+
+fn can_use_drawing_ui_with_nwd_active(method: &str) -> bool {
+    is_read_only(method)
+        || matches!(
+            method,
+            "workspace.set" | "project.workspace.set" | "drawing.activate"
+                | "drawing.select" | "drawing.selection.set"
+        )
 }
 
 pub(super) fn handles(method: &str) -> bool {
@@ -80,6 +89,9 @@ pub(super) fn dispatch(
                 "workspace.set" | "project.workspace.set" | "drawing.activate" | "drawing.select"
             ),
         )?;
+        if app.nwd_preview_is_visible() && !can_use_drawing_ui_with_nwd_active(method) {
+            return Err("NWD_WORKSPACE_ACTIVE: switch to the CAD workspace before changing its view or input".into());
+        }
         if matches!(
             method,
             "drawing.ui.tool"
@@ -505,6 +517,7 @@ fn set_selection(app: &mut App, cx: &mut Cx, params: &Value) -> Result<Value, St
     }
     // All references are validated before changing workspace or selection.
     if let Some(id) = bim {
+        app.close_nwd_preview(cx);
         app.select_element(cx, id);
         app.refresh_drafting(cx, true);
         return shared_result(Ok(
@@ -513,6 +526,8 @@ fn set_selection(app: &mut App, cx: &mut Cx, params: &Value) -> Result<Value, St
     }
     if let Some(drawing) = drawing {
         app.activate_drawing(cx, drawing)?;
+    } else if app.nwd_preview_is_visible() {
+        return Err("NWD_WORKSPACE_ACTIVE: select an object or activate a CAD drawing first".into());
     }
     shared_result(app.drawing_select_ids(cx, entities))
 }
@@ -621,6 +636,21 @@ fn validate_numeric_input(text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nwd_ownership_allows_only_explicit_cad_navigation_and_observation() {
+        for method in [
+            "workspace.set", "project.workspace.set", "drawing.activate", "drawing.select",
+            "drawing.selection.set", "drawing.view.state", "drawing.ui.state", "drawing.performance",
+        ] {
+            assert!(can_use_drawing_ui_with_nwd_active(method), "{method}");
+        }
+        for method in [
+            "drawing.camera.pan", "drawing.ui.pointer", "drawing.ui.confirm", "drawing.entity.pick",
+        ] {
+            assert!(!can_use_drawing_ui_with_nwd_active(method), "{method}");
+        }
+    }
 
     #[test]
     fn qualified_selection_keeps_equal_numbers_in_distinct_domains() {

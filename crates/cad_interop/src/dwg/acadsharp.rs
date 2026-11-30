@@ -45,10 +45,10 @@ impl AcadSharpConfig {
         }
 
         Ok(Self {
-            runtime: path("AI_REVIT_ACADSHARP_DOTNET")?,
-            runtime_sha256: sha256("AI_REVIT_ACADSHARP_DOTNET_SHA256")?,
-            worker: path("AI_REVIT_ACADSHARP_WORKER")?,
-            worker_sha256: sha256("AI_REVIT_ACADSHARP_WORKER_SHA256")?,
+            runtime: path("AI_CAD_ACADSHARP_DOTNET")?,
+            runtime_sha256: sha256("AI_CAD_ACADSHARP_DOTNET_SHA256")?,
+            worker: path("AI_CAD_ACADSHARP_WORKER")?,
+            worker_sha256: sha256("AI_CAD_ACADSHARP_WORKER_SHA256")?,
         })
     }
 }

@@ -1,4 +1,4 @@
-"""Independent arithmetic audit of an actual ai-revit-direct joint bundle.
+"""Independent arithmetic audit of an actual ai-cad-direct joint bundle.
 
 Frozen interface: --run FOLDER --output NEW_JSON. Python standard library only.
 Inputs are Native9 authority, joint-index world-metre triangle DTOs, and the

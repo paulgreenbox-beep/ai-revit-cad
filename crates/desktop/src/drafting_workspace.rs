@@ -6,7 +6,7 @@ use crate::drafting_canvas::{
     PointerPhase, ScreenSegment,
 };
 use crate::drafting_controller::{Controller, ControllerEffect, Tool};
-use ai_revit_core::{DraftCommand, DraftEntityId, DraftLayerId, DrawingId};
+use ai_cad_core::{DraftCommand, DraftEntityId, DraftLayerId, DrawingId};
 use drafting_core::{
     Bounds2, CacheSourceKey, CachedFrame, Camera2D, CapturedExport, DisplayOptions, DraftStyle,
     DraftingCache, DraftingCacheLimits, DrawingPlane, DrawingSource, Geometry,
@@ -264,17 +264,6 @@ impl App {
         self.drafting_ui.active_drawing
     }
 
-    pub(super) fn prepare_dwg_preview_drawing(&mut self, cx: &mut Cx) -> Result<(), String> {
-        if self.drafting_current_drawing_id().is_none() {
-            self.commit_drafting_command(cx, "dwg-preview-drawing", DraftCommand::CreateDrawing {
-                name: "Предпросмотр DWG".into(),
-                plane: DrawingPlane::default(),
-            })?;
-        }
-        self.drafting_current_drawing_id().ok_or("Не удалось подготовить чертёж для просмотра DWG")?;
-        Ok(())
-    }
-
     /// Validate the already prepared and drawn frame; never refresh to make an
     /// old input current. Draw telemetry deliberately survives a failed prepare.
     pub(super) fn validate_drawing_snapshot(&self, cx: &Cx, token: &str) -> Result<(), String> {
@@ -350,6 +339,7 @@ impl App {
             self.cad_solid_refresh_overlay(cx);
         }
         self.cad_solid_refresh(cx);
+        self.refresh_nwd_markup_after_document_change(cx);
     }
 
     pub(super) fn set_workspace(&mut self, cx: &mut Cx, value: &str) -> Result<Value, String> {
@@ -358,15 +348,7 @@ impl App {
             "3d" | "bim" => false,
             _ => return Err("workspace must be 2d or 3d".into()),
         };
-        self.close_nwd_preview(cx);
-        // Every generic 2D/3D entry point releases the engineering presentation
-        // owner before the common host is reused. This changes no domain data.
-        if self.drawing_sheets_ui.active { self.drawing_sheets_set_active(cx, false); }
-        if self.geo_foundation_ui.active { self.geo_foundation_set_active(cx, false); }
-        if self.structural_configurator_ui.active { self.structural_configurator_set_active(cx, false); }
-        if self.foundation_structural_ui.active { self.foundation_structural_set_active(cx, false); }
-        if self.circular_ui.panel.active { self.circular_set_active(cx, false); }
-        if self.geotech_ui.active { self.geotech_set_active(cx, false); }
+        self.release_drafting_presentation_owners(cx);
         self.record_drafting_action();
         if self.drafting_ui.active_2d != active_2d {
             if active_2d {
@@ -385,6 +367,16 @@ impl App {
         self.refresh_workspace_visibility(cx);
         self.refresh_drafting(cx, true);
         self.drawing_ui_state(cx)
+    }
+
+    fn release_drafting_presentation_owners(&mut self, cx: &mut Cx) {
+        self.close_nwd_preview(cx);
+        if self.drawing_sheets_ui.active { self.drawing_sheets_set_active(cx, false); }
+        if self.geo_foundation_ui.active { self.geo_foundation_set_active(cx, false); }
+        if self.structural_configurator_ui.active { self.structural_configurator_set_active(cx, false); }
+        if self.foundation_structural_ui.active { self.foundation_structural_set_active(cx, false); }
+        if self.circular_ui.panel.active { self.circular_set_active(cx, false); }
+        if self.geotech_ui.active { self.geotech_set_active(cx, false); }
     }
 
     pub(super) fn refresh_workspace_visibility(&mut self, cx: &mut Cx) {
@@ -454,12 +446,7 @@ impl App {
         {
             return Err(format!("drawing {id} does not exist"));
         }
-        if self.drawing_sheets_ui.active { self.drawing_sheets_set_active(cx, false); }
-        if self.geo_foundation_ui.active { self.geo_foundation_set_active(cx, false); }
-        if self.structural_configurator_ui.active { self.structural_configurator_set_active(cx, false); }
-        if self.foundation_structural_ui.active { self.foundation_structural_set_active(cx, false); }
-        if self.circular_ui.panel.active { self.circular_set_active(cx, false); }
-        if self.geotech_ui.active { self.geotech_set_active(cx, false); }
+        self.release_drafting_presentation_owners(cx);
         self.record_drafting_action();
         if let Some(previous) = self.drafting_ui.active_drawing {
             self.drafting_ui
@@ -2216,7 +2203,7 @@ fn commit_ui_mutation(
     context: &UiMutationContext,
     command_id: String,
     command: DraftCommand,
-) -> Result<ai_revit_core::CommitReceipt, String> {
+) -> Result<ai_cad_core::CommitReceipt, String> {
     require_ui_intent(&context.source, document, context.source.drawing_id, epoch)?;
     let (drawing, ids_match) = match &command {
         DraftCommand::CreateDraftEntity {
@@ -2418,7 +2405,7 @@ mod unified_workspace_regressions {
         document: &mut Document,
         name: &str,
         command: DraftCommand,
-    ) -> ai_revit_core::CommitReceipt {
+    ) -> ai_cad_core::CommitReceipt {
         let mut transaction = document.begin_transaction(name, document.revision());
         transaction.push(Command::Draft(command));
         document.commit(transaction).unwrap()

@@ -1,5 +1,5 @@
 #![recursion_limit = "512"]
-//! Native Makepad desktop shell for the unified AI Revit document.
+//! Native Makepad desktop shell for the unified AI CAD document.
 
 mod capture;
 mod gpu_export;
@@ -83,14 +83,14 @@ mod geo_foundation_api;
 #[cfg(windows)]
 mod accessibility;
 
-use ai_revit_core::{
+use ai_cad_core::{
     ClassDef, ClassId, Command, Document, ElementCategory, ElementId, ElementKind, EntityRef,
     FloorSpec, LevelId, ModelElementType, OpeningSpec, OperationId, OperationKind, Point2, PropertyDef,
     PropertyId, PropertySource, PropertyType, PropertyValue, Relationship, RelationshipId, Unit,
     RelationshipType, RoofSpec, TypeId, WallSpec, BUILTIN_FLOOR_CLASS_ID,
     BUILTIN_ROOF_CLASS_ID, BUILTIN_WALL_CLASS_ID,
 };
-use ai_revit_geometry::{GeometryCache, RebuildReport};
+use ai_cad_geometry::{GeometryCache, RebuildReport};
 use makepad_widgets::*;
 #[cfg(target_os = "linux")]
 use linux_lifecycle::AppLifecycle;
@@ -135,14 +135,14 @@ mod native_entry {
     app_main!(App);
 }
 
-fn cad_model_history_label(command: &ai_revit_core::CadCommand) -> &'static str {
+fn cad_model_history_label(command: &ai_cad_core::CadCommand) -> &'static str {
     match command {
-        ai_revit_core::CadCommand::CreateDimension { .. } => "Создание ассоциативного размера",
-        ai_revit_core::CadCommand::UpdateDimension { .. } => "Изменение размера",
-        ai_revit_core::CadCommand::DeleteDimension { .. } => "Удаление размера",
-        ai_revit_core::CadCommand::CreateSolidFeature { .. } => "Создание параметрического тела",
-        ai_revit_core::CadCommand::UpdateSolidFeature { .. } => "Изменение параметров тела",
-        ai_revit_core::CadCommand::DeleteSolidFeature { .. } => "Удаление тела",
+        ai_cad_core::CadCommand::CreateDimension { .. } => "Создание ассоциативного размера",
+        ai_cad_core::CadCommand::UpdateDimension { .. } => "Изменение размера",
+        ai_cad_core::CadCommand::DeleteDimension { .. } => "Удаление размера",
+        ai_cad_core::CadCommand::CreateSolidFeature { .. } => "Создание параметрического тела",
+        ai_cad_core::CadCommand::UpdateSolidFeature { .. } => "Изменение параметров тела",
+        ai_cad_core::CadCommand::DeleteSolidFeature { .. } => "Удаление тела",
     }
 }
 
@@ -155,14 +155,14 @@ fn main() -> Result<(), String> {
     if let Err(error)=accessibility::validate_args() {eprintln!("{error}");std::process::exit(2);}
     #[cfg(target_os = "windows")]
     {
-        match std::env::var("AI_REVIT_GPU_MODE") {
+        match std::env::var("AI_CAD_GPU_MODE") {
             Err(std::env::VarError::NotPresent) => {}
             Ok(requested) => {
-                eprintln!("UNSUPPORTED_PUBLIC_SDK: cannot honor AI_REVIT_GPU_MODE={requested}; the public Makepad SDK has no adapter-preference contract");
+                eprintln!("UNSUPPORTED_PUBLIC_SDK: cannot honor AI_CAD_GPU_MODE={requested}; the public Makepad SDK has no adapter-preference contract");
                 std::process::exit(2);
             }
             Err(error) => {
-                eprintln!("UNSUPPORTED_PUBLIC_SDK: cannot read or honor AI_REVIT_GPU_MODE: {error}");
+                eprintln!("UNSUPPORTED_PUBLIC_SDK: cannot read or honor AI_CAD_GPU_MODE: {error}");
                 std::process::exit(2);
             }
         }
@@ -239,7 +239,7 @@ script_mod! {
     load_all_resources() do #(App::script_component(vm)){
         ui: Root{
             main_window := Window{
-                window.title: "AI Revit v0.5 — BIM + CAD"
+                window.title: "AI CAD v0.5 — BIM + CAD"
                 window.inner_size: vec2(1920, 1080)
                 body +: {
                     app_view := SolidView{
@@ -260,7 +260,7 @@ script_mod! {
                             spacing: 7.0
                             title := H3{
                                 width: Fit
-                                text: "AI Revit"
+                                text: "AI CAD"
                                 draw_text +: {color: #xe8eef5}
                             }
                             workspace_3d := Button{text: "● 3D"}
@@ -273,7 +273,7 @@ script_mod! {
                             path_input := TextInput{
                                 width: 320
                                 height: 34.0
-                                text: "ai-revit.json"
+                                text: "project.ai-cad.json"
                                 empty_text: "Путь к файлу"
                             }
                             undo_document := Button{text: "Отменить"}
@@ -987,6 +987,8 @@ pub struct App {
     #[rust]
     document: Option<Document>,
     #[rust]
+    legacy_document_requires_copy: bool,
+    #[rust]
     drafting_ui: DraftingWorkspace,
     #[rust]
     solid_ui: SolidUi,
@@ -1253,12 +1255,12 @@ impl App {
                             OperationKind::JointsChanged { .. } => "Геометрия узла КМ".to_owned(),
                             OperationKind::GeoFoundationChanged { .. } => "GEO / Foundation · изменение".to_owned(),
                             OperationKind::StructuralConfiguratorChanged { command } => match command {
-                                ai_revit_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Стальное здание · параметры и генерация".to_owned(),
-                                ai_revit_core::StructuralConfiguratorCommand::SaveAnalysisSnapshot { .. } => "Стальное здание · результат расчёта".to_owned(),
+                                ai_cad_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Стальное здание · параметры и генерация".to_owned(),
+                                ai_cad_core::StructuralConfiguratorCommand::SaveAnalysisSnapshot { .. } => "Стальное здание · результат расчёта".to_owned(),
                             },
                             OperationKind::FoundationStructuralChanged { command } => match command {
-                                ai_revit_core::FoundationStructuralCommand::ReplaceInput { .. } => "Конструкции и фундамент · параметры".to_owned(),
-                                ai_revit_core::FoundationStructuralCommand::SaveAnalysisSnapshot { .. } => "Конструкции и фундамент · результат расчёта".to_owned(),
+                                ai_cad_core::FoundationStructuralCommand::ReplaceInput { .. } => "Конструкции и фундамент · параметры".to_owned(),
+                                ai_cad_core::FoundationStructuralCommand::SaveAnalysisSnapshot { .. } => "Конструкции и фундамент · результат расчёта".to_owned(),
                             },
                             OperationKind::ClassDefined { name, .. } => format!("Класс «{name}»"),
                             OperationKind::PropertyDefined { name, .. } => format!("Свойство «{name}»"),
@@ -1356,12 +1358,12 @@ impl App {
                     OperationKind::JointsChanged { .. } => "Изменены геометрические параметры конструктивного узла КМ".to_owned(),
                     OperationKind::GeoFoundationChanged { .. } => "Изменены данные геологии, размещения или результата фундамента".to_owned(),
                     OperationKind::StructuralConfiguratorChanged { command } => match command {
-                        ai_revit_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Изменена конфигурация и сохранена генерация стального здания".to_owned(),
-                        ai_revit_core::StructuralConfiguratorCommand::SaveAnalysisSnapshot { .. } => "Сохранён результат расчёта стального здания для указанной области".to_owned(),
+                        ai_cad_core::StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { .. } => "Изменена конфигурация и сохранена генерация стального здания".to_owned(),
+                        ai_cad_core::StructuralConfiguratorCommand::SaveAnalysisSnapshot { .. } => "Сохранён результат расчёта стального здания для указанной области".to_owned(),
                     },
                     OperationKind::FoundationStructuralChanged { command } => match command {
-                        ai_revit_core::FoundationStructuralCommand::ReplaceInput { .. } => "Изменены параметры конструкций и фундамента".to_owned(),
-                        ai_revit_core::FoundationStructuralCommand::SaveAnalysisSnapshot { .. } => "Сохранён результат расчёта конструкций и фундамента".to_owned(),
+                        ai_cad_core::FoundationStructuralCommand::ReplaceInput { .. } => "Изменены параметры конструкций и фундамента".to_owned(),
+                        ai_cad_core::FoundationStructuralCommand::SaveAnalysisSnapshot { .. } => "Сохранён результат расчёта конструкций и фундамента".to_owned(),
                     },
                     OperationKind::ClassDefined { name, .. } => format!("Класс: {name}"),
                     OperationKind::PropertyDefined { name, .. } => format!("Свойство: {name}"),
@@ -1866,9 +1868,9 @@ impl App {
     fn opening_geometry_status(&self, id: ElementId) -> String {
         let Some(status) = self.geometry_cache.element_status(id) else { return "ещё не построена".to_owned(); };
         match status.status {
-            ai_revit_geometry::GeometryStatusKind::Valid => "valid · approximate_mesh".to_owned(),
-            ai_revit_geometry::GeometryStatusKind::Invalid => status.failure.as_ref().map_or_else(|| "invalid".to_owned(), |error|format!("invalid: {error}")),
-            ai_revit_geometry::GeometryStatusKind::ResolutionFailed => format!("resolution_failed: {}", status.resolution_error.as_deref().unwrap_or("ошибка параметров")),
+            ai_cad_geometry::GeometryStatusKind::Valid => "valid · approximate_mesh".to_owned(),
+            ai_cad_geometry::GeometryStatusKind::Invalid => status.failure.as_ref().map_or_else(|| "invalid".to_owned(), |error|format!("invalid: {error}")),
+            ai_cad_geometry::GeometryStatusKind::ResolutionFailed => format!("resolution_failed: {}", status.resolution_error.as_deref().unwrap_or("ошибка параметров")),
         }
     }
 
@@ -1924,9 +1926,9 @@ impl App {
             vec![Command::CreateOpening { name:format!("Проём #{}",new_id.get()), spec, properties:BTreeMap::new(), host_id, type_id:None }]
         } else {
             let (class_id, kind, name) = if category == ElementCategory::Window {
-                (ai_revit_core::BUILTIN_WINDOW_CLASS_ID, ElementKind::Window(spec), "Окно")
+                (ai_cad_core::BUILTIN_WINDOW_CLASS_ID, ElementKind::Window(spec), "Окно")
             } else {
-                (ai_revit_core::BUILTIN_DOOR_CLASS_ID, ElementKind::Door(spec), "Дверь")
+                (ai_cad_core::BUILTIN_DOOR_CLASS_ID, ElementKind::Door(spec), "Дверь")
             };
             vec![Command::CreateElement { name:format!("{name} #{}",new_id.get()), class_id:ClassId::new(class_id), kind, properties:BTreeMap::new() }, Command::HostElement { host_id, element_id:new_id }]
         };
@@ -2622,7 +2624,7 @@ impl App {
     }
 
     fn initialize_document(&mut self, cx: &mut Cx) {
-        let document = match Document::new("AI Revit") {
+        let document = match Document::new("AI CAD") {
             Ok(document) => document,
             Err(error) => {
                 self.set_status(cx, &format!("Не удалось создать документ: {error}"));
@@ -2630,6 +2632,7 @@ impl App {
             }
         };
         self.document = Some(document);
+        self.legacy_document_requires_copy = false;
         self.api_document_generation = self.api_document_generation.saturating_add(1);
         self.circular_after_mutation();
         self.geometry_cache.invalidate_all();
@@ -3736,15 +3739,15 @@ impl AppMain for App {
             #[cfg(windows)]
             eprintln!("{}", accessibility::STATUS);
             if let Some((luid, headroom)) = gpu::compute_device_budget(cx) {
-                ai_revit_geometry::configure_gpu_compute(luid, headroom);
+                ai_cad_geometry::configure_gpu_compute(luid, headroom);
             }
         } else if matches!(event, Event::Actions(_) | Event::Timer(_)) {
-            ai_revit_geometry::refresh_gpu_compute_budget(gpu::compute_device_budget(cx));
+            ai_cad_geometry::refresh_gpu_compute_budget(gpu::compute_device_budget(cx));
         }
         if matches!(event, Event::Shutdown) {
             self.nwd_preview.cancel();
             self.circular_observe_shutdown();
-            ai_revit_geometry::shutdown_gpu_compute();
+            ai_cad_geometry::shutdown_gpu_compute();
         }
         self.match_event(cx, event);
         if matches!(event, Event::Draw(_)) {
@@ -3800,14 +3803,14 @@ impl AppMain for App {
                 self.api_receiver = match agent_api::start_server() {
                     Ok(receiver) => Some(receiver),
                     Err(error) => {
-                        eprintln!("AI Revit API unavailable: {error}");
+                        eprintln!("AI CAD API unavailable: {error}");
                         #[cfg(target_os = "linux")]
                         linux_lifecycle_wire::fail("LIFECYCLE_API_BIND_OR_START_FAILED");
                         None
                     }
                 };
             } else {
-                eprintln!("AI Revit CAD API disabled by --no-cad-api");
+                eprintln!("AI CAD API disabled by --no-cad-api");
             }
             // Also completes a one-click GPU export when the API is unavailable.
             self.api_poll_timer = cx.start_interval(0.05);

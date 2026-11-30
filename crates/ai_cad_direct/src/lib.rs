@@ -8,8 +8,8 @@ pub mod render_dispatch;
 pub mod request;
 pub mod sample;
 
-use ai_revit_core::Document;
-use ai_revit_geometry::GeometryCache;
+use ai_cad_core::Document;
+use ai_cad_geometry::GeometryCache;
 use cad_command_core::{apply_batches, document_fingerprint};
 use cad_render_core::{RenderOptions, RenderedImage};
 use cad_scene_core::{ClashInclusion, SceneObjectRole, SceneSourceBinding, SourceIdentity};
@@ -33,8 +33,8 @@ pub fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, String> {
 }
 
 pub fn compiled_manifest() -> Result<String, String> {
-    let value = option_env!("AI_REVIT_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256").ok_or(
-        "source binding absent: build with AI_REVIT_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256",
+    let value = option_env!("AI_CAD_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256").ok_or(
+        "source binding absent: build with AI_CAD_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256",
     )?;
     validate_sha(value)?;
     Ok(value.to_owned())
@@ -603,7 +603,7 @@ pub fn execute_request(
     let joint_snapshot = if document.structural_configurator().current().is_some() {
         Some(
             document
-                .joint_geometry_snapshot(&ai_revit_core::JointGeometryOptions::default())
+                .joint_geometry_snapshot(&ai_cad_core::JointGeometryOptions::default())
                 .map_err(|e| e.to_string())?,
         )
     } else {
@@ -636,7 +636,7 @@ pub fn execute_request(
         })
         .collect();
     let receipt = json!({"schema_version":1,"execution_status":"completed","request_sha256":sha256(&request_bytes),
-        "pipeline_version":"ai-revit-direct/1","package_version":env!("CARGO_PKG_VERSION"),
+        "pipeline_version":"ai-cad-direct/1","package_version":env!("CARGO_PKG_VERSION"),
         "invocation":std::env::args_os().map(|s|s.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         "document_uuid":document.document_uuid.to_string(),"document_revision":document.revision(),"document_fingerprint":document_fp,
         "scene_fingerprint":scene_fp,"process_id":std::process::id(),"executable_sha256":executable_hash,

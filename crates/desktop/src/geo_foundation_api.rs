@@ -1,6 +1,6 @@
 //! App-owned adapters for the single Document GEO/Foundation domain.
 //! Text drafts and read-only projections are not a second geology authority.
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, EngineeringSnapshotId, EngineeringSnapshotStatus,
     GeoFoundationAnalysisSnapshot, GeoFoundationCommand, GeoFoundationLayoutInput,
     GeoFoundationLayoutState,
@@ -194,7 +194,7 @@ pub(super) fn apply_bedding_numerical_controls(
 /// callback. The raw column result retains exact supporting triangles/sources;
 /// its status differs from the map's classification at the foundation sole.
 pub(super) fn ground_map_sample_query(
-    map: &ai_revit_core::GeoFoundationGroundMap, index: usize,
+    map: &ai_cad_core::GeoFoundationGroundMap, index: usize,
 ) -> Result<GeoQueryResult, String> {
     let cell = map.cells.get(index).filter(|cell| cell.index == index)
         .ok_or_else(|| "FOUNDATION_MAP_HOLD: selected midpoint is absent".to_owned())?;
@@ -321,7 +321,7 @@ impl App {
     pub(super) fn geo_foundation_load_demo(&mut self, cx: &mut Cx) -> Result<(), String> {
         let document = self.document.as_ref().ok_or_else(|| "Open a Document before loading the synthetic example".to_owned())?;
         let revision = document.revision();
-        let commands = ai_revit_core::geo_foundation_demo_commands().map_err(|error| error.to_string())?;
+        let commands = ai_cad_core::geo_foundation_demo_commands().map_err(|error| error.to_string())?;
         let command_id = self.next_command_id("geo-foundation-shared-example");
         self.apply_typed_commands(cx, command_id, revision, commands).map_err(|error| error.message)?;
         Ok(())
@@ -330,7 +330,7 @@ impl App {
     /// Source-bound midpoint samples, not continuous coverage or numerical design.
     pub(super) fn geo_foundation_ground_map(
         &self, foundation_id: &str, nx: usize, ny: usize,
-    ) -> Result<ai_revit_core::GeoFoundationGroundMap, String> {
+    ) -> Result<ai_cad_core::GeoFoundationGroundMap, String> {
         self.document.as_ref().ok_or_else(|| "No Document is open".to_owned())?
             .foundation_ground_map(foundation_id, nx, ny).map_err(|error| error.to_string())
     }
@@ -449,7 +449,7 @@ impl App {
         let prepared = document.prepare_geo_foundation_analysis_manual(foundation_id, input, source_reference)
             .map_err(|error| format!("FOUNDATION_INPUT_HOLD: {error}"))?;
         let producer = producer_from_environment()?;
-        let snapshot = ai_revit_core::analyze_geo_foundation(prepared, producer)
+        let snapshot = ai_cad_core::analyze_geo_foundation(prepared, producer)
             .map_err(|error| format!("FOUNDATION_ANALYSIS_ATTEMPT_FAILED: {error}"))?;
         let revision = document.revision();
         let command_id = self.next_command_id("geo-foundation-analysis");
@@ -468,7 +468,7 @@ impl App {
         require_current(document, self.api_document_generation, &expected)?;
         let prepared = document.prepare_geo_foundation_analysis_from_configured(foundation_id, snapshot_id, explicit_input)
             .map_err(|error| format!("FOUNDATION_LOAD_SOURCE_HOLD: {error}"))?;
-        let snapshot = ai_revit_core::analyze_geo_foundation(prepared, producer_from_environment()?)
+        let snapshot = ai_cad_core::analyze_geo_foundation(prepared, producer_from_environment()?)
             .map_err(|error| format!("FOUNDATION_ANALYSIS_ATTEMPT_FAILED: {error}"))?;
         let revision = document.revision();
         let command_id = self.next_command_id("geo-foundation-configured-analysis");
@@ -480,18 +480,18 @@ impl App {
 }
 
 fn producer_from_environment() -> Result<EngineeringSourceIdentity, String> {
-    let compiled = option_env!("AI_REVIT_GF_COMPILED_SOURCE_MANIFEST_SHA256")
-        .ok_or_else(|| "SOURCE_BINDING_HOLD: AI_REVIT_GF_COMPILED_SOURCE_MANIFEST_SHA256 is not compiled in".to_owned())?;
-    let compiled = normalize_sha256("AI_REVIT_GF_COMPILED_SOURCE_MANIFEST_SHA256", compiled)?;
-    let runtime = env::var("AI_REVIT_GF_SOURCE_MANIFEST_SHA256")
-        .map_err(|_| "SOURCE_BINDING_HOLD: AI_REVIT_GF_SOURCE_MANIFEST_SHA256 is required".to_owned())?;
-    let runtime = normalize_sha256("AI_REVIT_GF_SOURCE_MANIFEST_SHA256", &runtime)?;
+    let compiled = option_env!("AI_CAD_GF_COMPILED_SOURCE_MANIFEST_SHA256")
+        .ok_or_else(|| "SOURCE_BINDING_HOLD: AI_CAD_GF_COMPILED_SOURCE_MANIFEST_SHA256 is not compiled in".to_owned())?;
+    let compiled = normalize_sha256("AI_CAD_GF_COMPILED_SOURCE_MANIFEST_SHA256", compiled)?;
+    let runtime = env::var("AI_CAD_GF_SOURCE_MANIFEST_SHA256")
+        .map_err(|_| "SOURCE_BINDING_HOLD: AI_CAD_GF_SOURCE_MANIFEST_SHA256 is required".to_owned())?;
+    let runtime = normalize_sha256("AI_CAD_GF_SOURCE_MANIFEST_SHA256", &runtime)?;
     if runtime != compiled { return Err("SOURCE_BINDING_HOLD: runtime manifest differs from the compiled source pin".into()); }
     let actual = current_executable_sha256()?;
-    match env::var("AI_REVIT_GF_EXECUTABLE_SHA256") {
+    match env::var("AI_CAD_GF_EXECUTABLE_SHA256") {
         Ok(value) if !value.trim().is_empty() => {
-            if normalize_sha256("AI_REVIT_GF_EXECUTABLE_SHA256", &value)? != actual {
-                return Err("SOURCE_BINDING_HOLD: running executable differs from AI_REVIT_GF_EXECUTABLE_SHA256".into());
+            if normalize_sha256("AI_CAD_GF_EXECUTABLE_SHA256", &value)? != actual {
+                return Err("SOURCE_BINDING_HOLD: running executable differs from AI_CAD_GF_EXECUTABLE_SHA256".into());
             }
         }
         Ok(_) | Err(env::VarError::NotPresent) => {}
@@ -528,7 +528,7 @@ fn current_executable_sha256() -> Result<String, String> {
 #[cfg(test)]
 mod section_edit_tests {
     use super::section_edit_commands;
-    use ai_revit_core::{
+    use ai_cad_core::{
         geo_foundation_demo_commands, Command, Document, GeoFoundationCommand,
     };
     use geo_core::{

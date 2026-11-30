@@ -1,4 +1,4 @@
-//! Deterministic display geometry for the AI Revit MVP.
+//! Deterministic display geometry for the AI CAD MVP.
 //!
 //! Model dimensions are metres in XY with Z as elevation. These triangle meshes
 //! are derived, approximate display data. They are not exact solids or BRep,
@@ -7,11 +7,11 @@
 //! Strip triangulation can create T junctions at complex contour transitions;
 //! callers must not assume topological watertightness.
 
-use ai_revit_core::geometry_validation::validate_element_geometry;
-pub use ai_revit_core::geometry_validation::{
+use ai_cad_core::geometry_validation::validate_element_geometry;
+pub use ai_cad_core::geometry_validation::{
     DEFAULT_LINEAR_TOLERANCE_M, GeometryErrorCode, GeometryOptions,
 };
-use ai_revit_core::{Document, ElementId, ElementKind, ElementRecord, Point2};
+use ai_cad_core::{Document, ElementId, ElementKind, ElementRecord, Point2};
 use serde::Serialize;
 use std::fmt;
 mod backend;

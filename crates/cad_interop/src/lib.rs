@@ -12,6 +12,9 @@ pub use dwg::{
     acadsharp, acadsharp_anchor, acadsharp_font, acadsharp_model_frame, acadsharp_projection,
     acadsharp_table, acadsharp_viewport, dynamic_visibility, electrical_fastener,
 };
+mod writer_process;
+pub use writer_process::run_native_dwg_writer;
+
 use drafting_interop::{ImportOptions, LossReport, import_preview};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

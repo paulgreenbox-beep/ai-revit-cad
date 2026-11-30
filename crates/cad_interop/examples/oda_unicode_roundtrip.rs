@@ -287,7 +287,7 @@ fn run(args: &Args, output_root: &Path) -> Result<(), Box<dyn Error>> {
         return Err("driver executable exceeds bounded hash admission".into());
     }
     let driver_sha256 = sha256_hex(&fs::read(&driver_executable)?);
-    let source_manifest = option_env!("AI_REVIT_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256");
+    let source_manifest = option_env!("AI_CAD_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256");
     let status = if mismatches.is_empty() {
         "TEXT_SUBSET_ONLY"
     } else {

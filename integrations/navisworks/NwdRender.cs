@@ -118,7 +118,8 @@ internal static class NwdRender
                 }
                 else throw new ArgumentException("Unexpected or repeated NWD view option.");
             }
-            if (section != null && x >= 0) throw new ArgumentException("Canvas point picking is unavailable with an active section box. Use the selection tree.");
+            if (section != null && x >= 0 && args[3] != "top")
+                throw new ArgumentException("Section surface picking requires a calibrated TOP view.");
 
             Console.OutputEncoding = new UTF8Encoding(false);
             string sourceHash = SourceHash(input);
@@ -361,6 +362,8 @@ internal static class NwdRender
                 if (cameraName == "top")
                 {
                     calibration = CalibratePlan(document, view, bounds, bitmap, box != null);
+                    if (calibration == null && box != null)
+                        calibration = CalibrateSectionRaster(document, view, box, out clipping);
                 }
                 if (box != null)
                 {
@@ -381,8 +384,11 @@ internal static class NwdRender
                 {
                     double worldX = calibration.CameraX + (x + 0.5 - Width * 0.5) * calibration.UnitsPerPixel;
                     double worldY = calibration.CameraY - (y + 0.5 - Height * 0.5) * calibration.UnitsPerPixel;
-                    selection = NwdTrayPicker.PickTop(document, tray, filter == "all" ? "both" : filter, worldX, worldY, 3 * calibration.UnitsPerPixel);
+                    selection = NwdTrayPicker.PickTop(document, tray, filter, worldX, worldY,
+                        box == null ? 3 * calibration.UnitsPerPixel : 0, box, isolate);
                 }
+                else if (box != null)
+                    throw new InvalidDataException("Section surface picking refused because TOP calibration could not be verified.");
                 else
                 {
                     selection = Pick(document, view, x, y, tray);
@@ -469,7 +475,56 @@ internal static class NwdRender
         camera.HeightField = heightField;
     }
 
-    private static PlanCalibration CalibratePlan(Document document, NavisView view, BoundingBox3D bounds, Bitmap bitmap, bool clipped)
+    private static double[] ReadTopCameraSignature(NavisView view)
+    {
+        using (var camera = view.CreateViewpointCopy())
+        using (var rotation = camera.Rotation)
+        {
+            if (camera.Projection != ViewpointProjection.Orthographic
+                || camera.ImageFit != ViewpointImageFit.Vertical)
+                return null;
+            var position = camera.Position;
+            return new[] { position.X, position.Y, position.Z, camera.HeightField, camera.AspectRatio,
+                camera.FocalDistance, camera.RightOffsetFactor, camera.UpOffsetFactor,
+                rotation.A, rotation.B, rotation.C, rotation.D };
+        }
+    }
+
+    private static PlanCalibration CalibrateSectionRaster(Document document, NavisView view,
+        NwdSectionBox box, out object restoredSection)
+    {
+        // Some hidden native views cannot ProjectPoint even though GenerateImage works.
+        // A second frame verifies the unchanged TOP camera against the full uncut outline.
+        // A clipped silhouette cannot verify this transform against model bounds.
+        double[] originalCamera = ReadTopCameraSignature(view);
+        PlanCalibration calibrated = null;
+        try
+        {
+            NwdSectionBox.Disable(view);
+            using (var bounds = document.GetBoundingBox(true))
+            {
+                if (originalCamera != null && !bounds.IsEmpty)
+                {
+                    using (var witness = view.GenerateImage(ImageGenerationStyle.Scene, Width, Height))
+                    {
+                        if (witness != null && witness.Width == Width && witness.Height == Height
+                            && originalCamera.SequenceEqual(ReadTopCameraSignature(view) ?? new double[0]))
+                            calibrated = CalibratePlan(document, view, bounds, witness, false, true);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            restoredSection = box.Apply(view, false);
+        }
+        if (calibrated == null || !originalCamera.SequenceEqual(ReadTopCameraSignature(view) ?? new double[0]))
+            return null;
+        return calibrated;
+    }
+
+    private static PlanCalibration CalibratePlan(Document document, NavisView view, BoundingBox3D bounds,
+        Bitmap bitmap, bool clipped, bool sectionWitness = false)
     {
         double unitToMetres = UnitConversion.ScaleFactor(document.Units, Units.Meters);
         using (var camera = view.CreateViewpointCopy())
@@ -477,6 +532,9 @@ internal static class NwdRender
             using (var rotation = camera.Rotation)
             {
                 if (camera.Projection != ViewpointProjection.Orthographic || view.Width != Width || view.Height != Height
+                    || camera.ImageFit != ViewpointImageFit.Vertical
+                    || Math.Abs(camera.AspectRatio - (double)Width / Height) > 1e-8
+                    || Math.Abs(camera.RightOffsetFactor) + Math.Abs(camera.UpOffsetFactor) > 1e-8
                     || !Finite(unitToMetres) || unitToMetres <= 0 || !Finite(camera.HeightField) || camera.HeightField <= 0
                     || Math.Abs(rotation.A) + Math.Abs(rotation.B) + Math.Abs(rotation.C) > 1e-8
                     || Math.Abs(Math.Abs(rotation.D) - 1) > 1e-8)
@@ -496,25 +554,36 @@ internal static class NwdRender
             };
             double step = 0.15 * camera.HeightField;
             var errors = new List<double>();
-            foreach (var offset in new[] { new[] { 0.0, 0.0 }, new[] { step, 0.0 }, new[] { 0.0, step }, new[] { -step, -step } })
+            if (!sectionWitness)
             {
-                var actual = view.ProjectPoint(new Point3D(position.X + offset[0], position.Y + offset[1], bounds.Center.Z), false, false);
-                if (actual == null) break;
-                errors.Add(Math.Max(Math.Abs(actual.X - (Width * 0.5 + offset[0] * pxPerUnit)),
-                    Math.Abs(actual.Y - (Height * 0.5 - offset[1] * pxPerUnit))));
+                foreach (var offset in new[] { new[] { 0.0, 0.0 }, new[] { step, 0.0 }, new[] { 0.0, step }, new[] { -step, -step } })
+                {
+                    var actual = view.ProjectPoint(new Point3D(position.X + offset[0], position.Y + offset[1], bounds.Center.Z), false, false);
+                    if (actual == null) break;
+                    errors.Add(Math.Max(Math.Abs(actual.X - (Width * 0.5 + offset[0] * pxPerUnit)),
+                        Math.Abs(actual.Y - (Height * 0.5 - offset[1] * pxPerUnit))));
+                }
             }
             int[] pixelBounds = null;
             double error = errors.Count == 4 ? errors.Max() : Double.PositiveInfinity;
             string method = "orthographic_XY_verified_against_Navisworks_ProjectPoint";
             if ((!Finite(error) || error > 2.0) && !clipped)
             {
+                if (sectionWitness && (expected[0] < 2 || expected[1] < 2
+                    || expected[2] >= Width - 2 || expected[3] >= Height - 2))
+                {
+                    Console.WriteLine("plan_calibration=section_witness_out_of_frame");
+                    return null;
+                }
                 pixelBounds = ObserveRenderedBounds(bitmap);
                 if (pixelBounds == null) return null;
                 error = pixelBounds.Zip(expected, (actual, target) => Math.Abs(actual - target)).Max();
-                method = "orthographic_XY_camera_verified_against_rendered_extent";
+                method = sectionWitness
+                    ? "orthographic_XY_camera_verified_against_unclipped_witness_extent"
+                    : "orthographic_XY_camera_verified_against_rendered_extent";
             }
             Console.WriteLine("plan_calibration=" + method + " error_px=" + error.ToString(CultureInfo.InvariantCulture));
-            if (!Finite(error) || error > (clipped ? 2.0 : 6.0)) return null;
+            if (!Finite(error) || error > (clipped || sectionWitness ? 2.0 : 6.0)) return null;
             return new PlanCalibration {
                 origin_m = new[] { position.X * unitToMetres, position.Y * unitToMetres },
                 origin_px = new[] { Width * 0.5, Height * 0.5 },

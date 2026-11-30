@@ -1,6 +1,6 @@
 //! Session-local literal table exchange through Makepad's native app port.
 use crate::{App, Cx, Event};
-use ai_revit_core::{Command, Document};
+use ai_cad_core::{Command, Document};
 use drawing_sheets::{PaperAnnotation, PaperAnnotationId, SheetCommand, SheetId, to_excel_tsv};
 use makepad_ai_services::port::{AiServicePort, PortEvent};
 use makepad_ai_services::wire::{Risk, ServiceManifest, ToolDef, ToolResult};
@@ -187,6 +187,7 @@ impl App {
     }
 
     fn mss_dwg_binding(&self) -> Option<TableBinding> {
+        if !self.sheets_mss_dwg_grid_ready() { return None; }
         let grid = self.drawing_sheets_ui.mss_dwg_grid.as_ref()?;
         let (sheet_id, table_id) = grid.ids()?;
         let document_uuid = self.document.as_ref()?.document_uuid.to_string();
@@ -223,8 +224,8 @@ impl App {
             if !read_state && !matches!(request.source.as_ref(), Some(Source::Bound(_))) {
                 return Err("EXACT_DWG_SOURCE_BINDING_REQUIRED");
             }
-            let grid = self.drawing_sheets_ui.mss_dwg_grid.as_ref();
             let binding = self.mss_dwg_binding();
+            let grid = binding.as_ref().and(self.drawing_sheets_ui.mss_dwg_grid.as_ref());
             if let Some(ref source) = request.source {
                 let bound = binding.as_ref().ok_or("SELECT_NATIVE_DWG_TABLE")?;
                 let matches = match source {
@@ -300,7 +301,7 @@ impl App {
         let cells = fragment.into_model()?;
         if self.mss_dwg_picker() {
             if self.mss_dwg_binding().as_ref() != Some(&target) { return Err("STALE_BINDING"); }
-            if matches!(self.mss_picker.last_status(), Some("pending" | "saving")) { return Err("DWG_OPERATION_PENDING"); }
+            if self.mss_picker.operation_pending() { return Err("DWG_OPERATION_PENDING"); }
             let grid = self.drawing_sheets_ui.mss_dwg_grid.as_mut().ok_or("SELECT_NATIVE_DWG_TABLE")?;
             let (rows, cols) = (cells.len(), cells.first().ok_or("EMPTY_GRID")?.len());
             grid.replace(cells, operation_id)?;

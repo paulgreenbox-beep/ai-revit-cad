@@ -1,9 +1,9 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_FLOOR_CLASS_ID, BUILTIN_OPENING_CLASS_ID, BUILTIN_ROOF_CLASS_ID, ClassDef, ClassId,
     Command, Document, ElementId, ElementKind, FloorSpec, LevelId, OpeningSpec, Point2,
     PolygonalOpeningSpec, PropertyDef, PropertyType, PropertyValue, RoofSpec, WallSpec,
 };
-use ai_revit_geometry::{
+use ai_cad_geometry::{
     GeometryBackend, GeometryCache, GeometryInput, GeometryOptions, GeometryQuantities,
     MeshGeometryBackend, QuantityGrouping, SpatialQuery, object_id_for, project_dirty_document,
 };
@@ -16,7 +16,7 @@ fn execute(
     document: &mut Document,
     command_id: &str,
     commands: Vec<Command>,
-) -> ai_revit_core::CommitReceipt {
+) -> ai_cad_core::CommitReceipt {
     let mut transaction = document.begin_transaction(command_id, document.revision());
     for command in commands {
         transaction.push(command);
@@ -410,8 +410,8 @@ fn one_polygon_floor(depth_m: f64) -> (Document, ElementId, ElementId) {
 fn direct_host_result(
     document: &Document,
     host_id: ElementId,
-    opening: ai_revit_core::ElementRecord,
-) -> Result<ai_revit_geometry::DerivedGeometry, ai_revit_geometry::GeometryError> {
+    opening: ai_cad_core::ElementRecord,
+) -> Result<ai_cad_geometry::DerivedGeometry, ai_cad_geometry::GeometryError> {
     let host = document.effective_element(host_id).unwrap();
     let mut derived_from = vec![host_id, opening.id];
     derived_from.sort_unstable();
@@ -475,7 +475,7 @@ fn rotated_wall_polygon_uses_the_wall_baseline_as_its_local_x_axis() {
         &mut document,
         "wall",
         "North-south wall",
-        ai_revit_core::BUILTIN_WALL_CLASS_ID,
+        ai_cad_core::BUILTIN_WALL_CLASS_ID,
         ElementKind::Wall(WallSpec {
             start: Point2::new(1.0, 2.0),
             end: Point2::new(1.0, 8.0),

@@ -410,7 +410,7 @@ fn capture(
     legacy: &Result<foundation_core::PressureLoad, CoreError>,
     candidate: &Result<foundation_core::PressureLoad, CoreError>,
 ) {
-    let Some(root) = std::env::var_os("AI_REVIT_PHASE2_PARITY_OUTPUT_ROOT") else {
+    let Some(root) = std::env::var_os("AI_CAD_PHASE2_PARITY_OUTPUT_ROOT") else {
         return;
     };
     let root = std::path::PathBuf::from(root).canonicalize().unwrap();
@@ -432,7 +432,7 @@ fn capture(
         "case":case,
         "classification":classification,
         "pid":std::process::id(),
-        "source_fingerprint":std::env::var("AI_REVIT_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
+        "source_fingerprint":std::env::var("AI_CAD_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
         "snapshot_id":fixture.snapshot_id,
         "snapshot_content_fingerprint":candidate_snapshot.content_fingerprint,
         "foundation_id":foundation_id,

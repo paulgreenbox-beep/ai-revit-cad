@@ -3,7 +3,7 @@
 //! The result is a polyline approximation of the supplied display mesh. It
 //! does not recover exact BRep edges or replace the source model geometry.
 
-use ai_revit_core::ElementId;
+use ai_cad_core::ElementId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use viewer_core::{Mesh, Vec3};
@@ -715,7 +715,7 @@ fn compare_point_slices(a: &[Vec3], b: &[Vec3]) -> std::cmp::Ordering {
 mod tests {
     use super::*;
     use crate::GeometryBackend;
-    use ai_revit_core::{
+    use ai_cad_core::{
         ClassId, ElementKind, ElementRecord, FloorSpec, OperationId, Point2, RectangularSpec,
         WallSpec,
     };

@@ -41,14 +41,14 @@ fn capture(
     legacy: &Result<ConfiguredAnalysisInput, CoreError>,
     adapter: &Result<ConfiguredAnalysisInput, CoreError>,
 ) {
-    if let Some(root) = std::env::var_os("AI_REVIT_PHASE2_PARITY_OUTPUT_ROOT") {
+    if let Some(root) = std::env::var_os("AI_CAD_PHASE2_PARITY_OUTPUT_ROOT") {
         let root = std::path::PathBuf::from(root).canonicalize().unwrap();
         let legacy_value = encoded_result(legacy);
         let adapter_value = encoded_result(adapter);
         let record = serde_json::json!({
             "case":case,
             "pid":std::process::id(),
-            "source_fingerprint":std::env::var("AI_REVIT_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
+            "source_fingerprint":std::env::var("AI_CAD_PHASE2_PARITY_SOURCE_FINGERPRINT").unwrap(),
             "request":request,
             "source":source,
             "document_native_json_before":document_before,

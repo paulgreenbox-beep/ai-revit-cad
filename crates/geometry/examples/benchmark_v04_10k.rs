@@ -1,8 +1,8 @@
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, ElementId, ElementKind, HistoryMetrics, OpeningSpec, Point2, WallSpec,
     BUILTIN_WALL_CLASS_ID,
 };
-use ai_revit_geometry::{GeometryCache, QuantityGrouping, RebuildReport, SpatialQuery};
+use ai_cad_geometry::{GeometryCache, QuantityGrouping, RebuildReport, SpatialQuery};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};

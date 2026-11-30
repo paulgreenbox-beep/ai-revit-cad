@@ -4,7 +4,7 @@
 //! `None`; invalid numeric observations are rejected from the cache.
 
 use crate::RepresentationQuality;
-use ai_revit_core::{ClassId, ElementId, LevelId, TypeId};
+use ai_cad_core::{ClassId, ElementId, LevelId, TypeId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 

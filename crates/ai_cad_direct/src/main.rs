@@ -5,7 +5,7 @@ fn main() {
     // Core's bounded native Serde/history validation can exceed the default
     // Windows stack. This private worker changes no system/global setting.
     let worker = std::thread::Builder::new()
-        .name("ai-revit-direct".into())
+        .name("ai-cad-direct".into())
         .stack_size(16 << 20)
         .spawn(move || run(args));
     let result = match worker {
@@ -27,30 +27,30 @@ fn main() {
 }
 
 fn run(args: Vec<std::ffi::OsString>) -> Result<serde_json::Value, String> {
-    let command = args.first().and_then(|s|s.to_str()).ok_or("usage: ai-revit-direct run request.json --output new-directory [--source-manifest manifest.json]")?;
+    let command = args.first().and_then(|s|s.to_str()).ok_or("usage: ai-cad-direct run request.json --output new-directory [--source-manifest manifest.json]")?;
     if command == "inspect" && args.len() == 2 {
-        return ai_revit_direct::inspect_project(&PathBuf::from(&args[1]));
+        return ai_cad_direct::inspect_project(&PathBuf::from(&args[1]));
     }
     if command == "emit-km" && args.len() == 4 {
         let action = args[1].to_str().ok_or("invalid authoring action")?;
-        let request = ai_revit_direct::km_authoring::emit(&PathBuf::from(&args[2]), action)?;
-        let path = ai_revit_direct::file_io::absolute(&PathBuf::from(&args[3]))?;
-        ai_revit_direct::file_io::write_new(&path, &ai_revit_direct::json_bytes(&request)?)?;
+        let request = ai_cad_direct::km_authoring::emit(&PathBuf::from(&args[2]), action)?;
+        let path = ai_cad_direct::file_io::absolute(&PathBuf::from(&args[3]))?;
+        ai_cad_direct::file_io::write_new(&path, &ai_cad_direct::json_bytes(&request)?)?;
         return Ok(
             serde_json::json!({"status":"synthetic_KM_request_created","path":path,"action":action,"input_written":false}),
         );
     }
     if command == "emit-demo" && args.len() == 3 {
         let variant = args[1].to_str().ok_or("invalid demo variant")?;
-        let request = ai_revit_direct::sample::demo_request(variant)?;
-        let path = ai_revit_direct::file_io::absolute(&PathBuf::from(&args[2]))?;
-        ai_revit_direct::file_io::write_new(&path, &ai_revit_direct::json_bytes(&request)?)?;
+        let request = ai_cad_direct::sample::demo_request(variant)?;
+        let path = ai_cad_direct::file_io::absolute(&PathBuf::from(&args[2]))?;
+        ai_cad_direct::file_io::write_new(&path, &ai_cad_direct::json_bytes(&request)?)?;
         return Ok(
             serde_json::json!({"status":"synthetic_request_created","path":path,"variant":variant}),
         );
     }
     if command != "run" || !(args.len() == 4 || args.len() == 6) || args[2] != "--output" {
-        return Err("usage: ai-revit-direct run request.json --output new-directory [--source-manifest manifest.json]; inspect project.native.json; emit-demo before|after|height request.json".into());
+        return Err("usage: ai-cad-direct run request.json --output new-directory [--source-manifest manifest.json]; inspect project.native.json; emit-demo before|after|height request.json".into());
     }
     let manifest = if args.len() == 6 {
         if args[4] != "--source-manifest" {
@@ -60,7 +60,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<serde_json::Value, String> {
     } else {
         None
     };
-    ai_revit_direct::execute_request(
+    ai_cad_direct::execute_request(
         &PathBuf::from(&args[1]),
         &PathBuf::from(&args[3]),
         manifest.as_deref(),

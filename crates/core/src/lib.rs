@@ -1,4 +1,4 @@
-//! Provisional persistent model core for the AI Revit MVP.
+//! Provisional persistent model core for the AI CAD MVP.
 //!
 //! The v1 native document is a provisional JSON format. It stores parametric
 //! wall, floor, and roof specifications, class/property data, and operation
@@ -127,7 +127,7 @@ mod v04_tests;
 #[cfg(test)]
 mod v05_tests;
 
-pub const NATIVE_FORMAT_ID: &str = "ai-revit-unified-project";
+pub const NATIVE_FORMAT_ID: &str = "ai-cad-unified-project";
 pub const NATIVE_FORMAT_VERSION: u16 = 2;
 pub const PLANAR_NATIVE_FORMAT_VERSION: u16 = 3;
 pub const CIRCULAR_NATIVE_FORMAT_VERSION: u16 = 4;
@@ -1066,7 +1066,12 @@ impl Document {
         } else { Ok(serde_json::to_string_pretty(&envelope)?) }
     }
     pub fn from_json_str(source: &str) -> Result<Self, CoreError> {
-        let (mut document, legacy) = decode_native_document(source)?;
+        Self::from_json_str_with_migration(source).map(|(document, _)| document)
+    }
+    /// Reads a project and indicates whether saving it must create a new copy
+    /// because writing it changes the stored project identity.
+    pub fn from_json_str_with_migration(source: &str) -> Result<(Self, bool), CoreError> {
+        let (mut document, legacy, requires_migration_copy) = decode_native_document(source)?;
         document.reserve_circular_archive_audit()?;
         document.migrate_v1()?;
         if legacy {
@@ -1085,7 +1090,7 @@ impl Document {
             }
         }
         document.verify_invariants()?;
-        Ok(document)
+        Ok((document, requires_migration_copy))
     }
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CoreError> {
         use std::io::{Read, Seek, SeekFrom};

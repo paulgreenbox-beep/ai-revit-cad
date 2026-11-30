@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["integrations/navisworks/bridge", "crates/solid_core", "crates/engineering_adapters", "crates/engineering_contracts", "crates/cad_model_projection", "crates/km_joint_core", "crates/ai_revit_direct", "crates/cad_scene_core", "crates/cad_render_core", "crates/clash_core", "crates/cad_command_core", "crates/core", "crates/geometry", "crates/desktop", "crates/drafting_core", "crates/drafting_interop", "crates/drawing_sheets", "crates/cad_interop", "crates/geotech_core", "crates/geotech_report", "crates/geotech_jobs", "crates/geotech_host", "crates/structural_core", "crates/foundation_core", "crates/structural_configurator", "crates/geo_core"]
+members = ["integrations/navisworks/bridge", "crates/solid_core", "crates/engineering_adapters", "crates/engineering_contracts", "crates/cad_model_projection", "crates/km_joint_core", "crates/ai_cad_direct", "crates/cad_scene_core", "crates/cad_render_core", "crates/clash_core", "crates/cad_command_core", "crates/core", "crates/geometry", "crates/desktop", "crates/drafting_core", "crates/drafting_interop", "crates/drawing_sheets", "crates/cad_interop", "crates/geotech_core", "crates/geotech_report", "crates/geotech_jobs", "crates/geotech_host", "crates/structural_core", "crates/foundation_core", "crates/structural_configurator", "crates/geo_core"]
 exclude = ["deps/viewer_core", ".deps/makepad"]
 
 [workspace.package]
@@ -14,7 +14,7 @@ solid_core = { path = "crates/solid_core" }
 engineering_adapters = { path = "crates/engineering_adapters" }
 engineering_contracts = { path = "crates/engineering_contracts" }
 km_joint_core = { path = "crates/km_joint_core" }
-ai_revit_core = { path = "crates/core" }
+ai_cad_core = { path = "crates/core" }
 geo_core = { path = "crates/geo_core" }
 geotech_core = { path = "crates/geotech_core" }
 geotech_report = { path = "crates/geotech_report" }
@@ -23,13 +23,15 @@ geotech_host = { path = "crates/geotech_host" }
 structural_core = { path = "crates/structural_core" }
 foundation_core = { path = "crates/foundation_core" }
 structural_configurator = { path = "crates/structural_configurator" }
-ai_revit_geometry = { path = "crates/geometry" }
+ai_cad_geometry = { path = "crates/geometry" }
 viewer_core = { path = "deps/viewer_core" }
 makepad-widgets = { path = ".deps/makepad/widgets", version = "2.0.0" }
 makepad-xr = { path = ".deps/makepad/xr", version = "1.0.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 makepad-ai-services = { path = ".deps/makepad/libs/ai/services", version = "0.1.0" }
+makepad-base64 = { path = ".deps/makepad/libs/base64" }
+ttf-parser = { path = ".deps/makepad/libs/ttf-parser", version = "=0.24.1" }
 png = "0.18.1"
 
 

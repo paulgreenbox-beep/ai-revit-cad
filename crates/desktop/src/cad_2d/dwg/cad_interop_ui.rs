@@ -1,7 +1,7 @@
 //! UI-only DWG conversion staging. No new remote mutation routes are registered.
 //! FilePolicy owns application paths; only a private staged copy is given to ODA.
 use crate::{App, file_guard::FilePolicy};
-use ai_revit_core::{Command, DraftCommand, DrawingId};
+use ai_cad_core::{Command, DraftCommand, DrawingId};
 use cad_interop::{CliProfile, ConversionReceipt, ConverterConfig};
 use drafting_interop::{DxfMetadata, ImportOptions, ImportPreview, ExportOptions};
 use makepad_widgets::Cx;

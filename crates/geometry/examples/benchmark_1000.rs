@@ -1,5 +1,5 @@
-use ai_revit_core::{Command, Document, ElementId, ElementKind, OpeningSpec, Point2, WallSpec};
-use ai_revit_geometry::{GeometryCache, RebuildReport, SectionPlane};
+use ai_cad_core::{Command, Document, ElementId, ElementKind, OpeningSpec, Point2, WallSpec};
+use ai_cad_geometry::{GeometryCache, RebuildReport, SectionPlane};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs::{self, File};
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (start, end) = wall_endpoints(index);
         create.push(Command::CreateElement {
             name: format!("Benchmark Wall {}", index + 1),
-            class_id: ai_revit_core::BUILTIN_WALL_CLASS_ID.into(),
+            class_id: ai_cad_core::BUILTIN_WALL_CLASS_ID.into(),
             kind: ElementKind::Wall(WallSpec {
                 start,
                 end,
@@ -240,7 +240,7 @@ fn rebuild_json(report: &RebuildReport, elapsed: Duration) -> Value {
     })
 }
 
-fn history_json(metrics: &ai_revit_core::HistoryMetrics) -> Value {
+fn history_json(metrics: &ai_cad_core::HistoryMetrics) -> Value {
     json!({
         "history_entry_count": metrics.history_entry_count,
         "history_serialized_bytes": metrics.history_serialized_bytes,

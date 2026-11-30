@@ -1,6 +1,6 @@
 //! Presentation uses the same complete scene; focus never changes clash input.
 use crate::request::{Projection, RenderFocus, RenderRequest, ViewPreset};
-use ai_revit_core::Document;
+use ai_cad_core::Document;
 use cad_render_core::{
     CadEdgeMode, CadProjection, CadStyle, CadViewPreset, RenderOptions, RenderedImage,
 };
@@ -128,7 +128,7 @@ pub fn setup(
                 context_radius_m,
             } => {
                 let inspection = document
-                    .inspect_joint(*joint_id, &ai_revit_core::JointGeometryOptions::default())
+                    .inspect_joint(*joint_id, &ai_cad_core::JointGeometryOptions::default())
                     .map_err(|e| e.to_string())?;
                 for member in &inspection.joint.definition.members {
                     let matched = crate::matching_ids(
@@ -318,16 +318,16 @@ mod tests {
     #[test]
     fn collision_label_requires_exact_pair_and_same_document_ledger() {
         let document = Document::new("synthetic focus binding").unwrap();
-        let mut cache = ai_revit_geometry::GeometryCache::new();
+        let mut cache = ai_cad_geometry::GeometryCache::new();
         let built =
             cad_scene_core::build_document_scene(&document, &mut cache, &Default::default())
                 .unwrap();
         let report = clash_core::analyze_scene(&Scene::new(), &Default::default(), &[]).unwrap();
         let a = SourceIdentity::Bim {
-            element_id: ai_revit_core::ElementId::new(1),
+            element_id: ai_cad_core::ElementId::new(1),
         };
         let b = SourceIdentity::Bim {
-            element_id: ai_revit_core::ElementId::new(2),
+            element_id: ai_cad_core::ElementId::new(2),
         };
         let pair = crate::km_audit::source_pair_key(&a, &b).unwrap();
         let mut request = RenderRequest::default();

@@ -1,6 +1,6 @@
 //! Deterministic synthetic request construction, not a renderer or golden oracle.
 use crate::request::{DirectRequest, JointRequest, ProjectInput};
-use ai_revit_core::{
+use ai_cad_core::{
     ClassDef, Command, Document, ElementCategory, ElementKind, Point2,
     StructuralConfiguratorCommand, WallSpec,
 };
@@ -32,7 +32,7 @@ pub fn demo_request(variant: &str) -> Result<DirectRequest, String> {
     if !matches!(variant, "before" | "after" | "height") {
         return Err("demo variant is before, after or height".into());
     }
-    let mut bootstrap = ai_revit_core::geo_foundation_demo_commands().map_err(|e| e.to_string())?;
+    let mut bootstrap = ai_cad_core::geo_foundation_demo_commands().map_err(|e| e.to_string())?;
     for command in &mut bootstrap {
         if let Command::StructuralConfigurator(
             StructuralConfiguratorCommand::UpdateBuildingAndRegenerate { building, .. },
@@ -158,7 +158,7 @@ pub fn demo_request(variant: &str) -> Result<DirectRequest, String> {
 
 /// Historical explicit synthetic assumptions; never actual Document KM joints.
 pub fn legacy_joint_assumptions(
-    current: &ai_revit_core::ConfiguredBuildingState,
+    current: &ai_cad_core::ConfiguredBuildingState,
 ) -> Vec<JointRequest> {
     let mut declared = Vec::new();
     // These are explicit SYNTHETIC input assumptions in the emitted request,

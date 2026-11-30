@@ -267,6 +267,8 @@ impl<'a> NativeEnvelope<'a> {
         })
     }
 }
+const LEGACY_NATIVE_FORMAT_ID: &str = "ai-revit-unified-project";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope<'a> {
@@ -276,7 +278,7 @@ struct Envelope<'a> {
     #[serde(borrow)]
     document: &'a serde_json::value::RawValue,
 }
-pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), CoreError> {
+pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool, bool), CoreError> {
     let archive_probe = circular_archive_preflight::preflight_circular_archive_native(source)?;
     #[derive(Deserialize)]
     struct Probe {
@@ -297,7 +299,7 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
         if envelope.format_version >= FOUNDATION_STRUCTURAL_NATIVE_FORMAT_VERSION && source.len() > MAX_FOUNDATION_STRUCTURAL_NATIVE_BYTES {
             return Err(CoreError::InvalidDocument("native5 retained source exceeds its 64 MiB bounded schema".into()));
         }
-        if envelope.format_id != NATIVE_FORMAT_ID {
+        if !matches!(envelope.format_id.as_str(), NATIVE_FORMAT_ID | LEGACY_NATIVE_FORMAT_ID) {
             return Err(CoreError::WrongFormat(envelope.format_id));
         }
         let expected = required_features(envelope.format_version, archive_probe.snapshot_occurrences != 0)
@@ -313,7 +315,7 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
             audit_native_authority_shape(envelope.document.get(), &document)?;
             document
         };
-        if document.format_id != NATIVE_FORMAT_ID
+        if document.format_id != envelope.format_id
             || document.format_version != envelope.format_version
         {
             return Err(CoreError::InvalidDocument(
@@ -333,6 +335,12 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
         return Err(CoreError::InvalidDocument(
             "Native4/5 requires its exact required_features envelope".into(),
         ));
+    }
+    // The old and new IDs describe the same payload and feature contract.
+    // Normalize only after strict shape, duplicate and envelope validation.
+    let requires_migration_copy = matches!(document.format_id.as_str(), LEGACY_NATIVE_FORMAT_ID | "ai-revit-provisional-json");
+    if document.format_id == LEGACY_NATIVE_FORMAT_ID {
+        document.format_id = NATIVE_FORMAT_ID.into();
     }
     let legacy = match (document.format_id.as_str(), document.format_version) {
         ("ai-revit-provisional-json", 1) => {
@@ -395,12 +403,49 @@ pub(super) fn decode_native_document(source: &str) -> Result<(Document, bool), C
     if (document.has_joints_history() || document.has_physical_admission_history()) && document.format_version < JOINTS_NATIVE_FORMAT_VERSION {
         return Err(CoreError::InvalidDocument("joint records or retained history require native9 and km_joint_v1".into()));
     }
-    Ok((document, legacy))
+    Ok((document, legacy, requires_migration_copy))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_project_identity_migrates_at_the_persistence_boundary() {
+        let source = include_str!("../tests/fixtures/public/mixed-before.ai-revit.json");
+        let (previously_opened, migration_copy) = Document::from_json_str_with_migration(source).unwrap();
+        assert!(migration_copy);
+        let canonical = previously_opened.to_json_string().unwrap();
+        let actual = serde_json::from_str::<serde_json::Value>(&canonical).unwrap();
+        assert_eq!(actual["format_id"], NATIVE_FORMAT_ID);
+        assert_eq!(actual["document"]["format_id"], NATIVE_FORMAT_ID);
+        assert!(!Document::from_json_str_with_migration(&canonical).unwrap().1);
+        assert_eq!(Document::from_json_str(&canonical).unwrap().to_json_string().unwrap(), canonical);
+
+        let mut wrong = actual.clone();
+        wrong["format_id"] = LEGACY_NATIVE_FORMAT_ID.into();
+        let wrong_str = serde_json::to_string(&wrong).unwrap();
+        assert!(Document::from_json_str(&wrong_str).unwrap_err().to_string().contains("envelope/document version mismatch"));
+
+        for version in NATIVE_FORMAT_VERSION..=CAD_MODEL_NATIVE_FORMAT_VERSION {
+            let mut doc = Document::new("Legacy identity").unwrap();
+            doc.format_version = version;
+            let canonical = doc.to_json_string().unwrap();
+            let mut previous = serde_json::from_str::<serde_json::Value>(&canonical).unwrap();
+            previous["format_id"] = LEGACY_NATIVE_FORMAT_ID.into();
+            previous["document"]["format_id"] = LEGACY_NATIVE_FORMAT_ID.into();
+            let previous = serde_json::to_string(&previous).unwrap();
+            let result = Document::from_json_str(&previous).unwrap();
+            assert_eq!(result.format_version, version);
+            assert_eq!(result.to_json_string().unwrap(), canonical);
+
+            if version < CIRCULAR_NATIVE_FORMAT_VERSION {
+                doc.format_id = LEGACY_NATIVE_FORMAT_ID.into();
+                let bare = serde_json::to_string(&doc).unwrap();
+                assert_eq!(Document::from_json_str(&bare).unwrap().to_json_string().unwrap(), canonical);
+            }
+        }
+    }
 
     #[test]
     fn native_duplicate_key_guard_rejects_both_orders_escaped_and_nested_authority() {

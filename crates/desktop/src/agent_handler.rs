@@ -1,10 +1,10 @@
-//! Application-level JSON API dispatch for the AI Revit desktop app.
+//! Application-level JSON API dispatch for the AI CAD desktop app.
 //!
 //! Requests are executed on the UI thread so document edits, scene rebuilds,
 //! selection, and viewport export use the same app state as the native UI.
 
 use super::*;
-use ai_revit_core::CommitReceipt;
+use ai_cad_core::CommitReceipt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -51,9 +51,9 @@ impl From<&str> for RequestFailure {
         message.to_owned().into()
     }
 }
-impl From<ai_revit_core::CoreError> for RequestFailure {
-    fn from(error: ai_revit_core::CoreError) -> Self {
-        use ai_revit_core::{CoreError, EntityRef};
+impl From<ai_cad_core::CoreError> for RequestFailure {
+    fn from(error: ai_cad_core::CoreError) -> Self {
+        use ai_cad_core::{CoreError, EntityRef};
         let message = error.to_string();
         if let CoreError::Geotech(details) = &error {
             return Self::geometry_error(message, json!({"module":"geotech_core","error":details}));
@@ -113,7 +113,7 @@ fn reject_external_circular_snapshot_commands(commands: &[Command]) -> Result<()
         matches!(
             command,
             Command::Engineering(
-                ai_revit_core::engineering::EngineeringCommand::SaveCircularSnapshot { .. }
+                ai_cad_core::engineering::EngineeringCommand::SaveCircularSnapshot { .. }
             )
         )
     }) {
@@ -127,7 +127,7 @@ fn reject_external_circular_snapshot_commands(commands: &[Command]) -> Result<()
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum ApiOperationView<'a> {
-    Ordinary(&'a ai_revit_core::OperationRecord),
+    Ordinary(&'a ai_cad_core::OperationRecord),
     CircularArchiveSave(CircularArchiveSaveOperationSummary<'a>),
 }
 
@@ -135,7 +135,7 @@ enum ApiOperationView<'a> {
 struct CircularArchiveSaveOperationSummary<'a> {
     projection_format: &'static str,
     id: OperationId,
-    command_id: &'a ai_revit_core::CommandId,
+    command_id: &'a ai_cad_core::CommandId,
     command_index: u32,
     revision: u64,
     parent: Option<OperationId>,
@@ -144,7 +144,7 @@ struct CircularArchiveSaveOperationSummary<'a> {
     label: &'a str,
     operation_kind: &'static str,
     command_kind: &'static str,
-    analysis_id: ai_revit_core::engineering::AnalysisCaseId,
+    analysis_id: ai_cad_core::engineering::AnalysisCaseId,
     archive_digest: &'a str,
     bundle_digest: &'a str,
     report_digest: &'a str,
@@ -154,11 +154,11 @@ struct CircularArchiveSaveOperationSummary<'a> {
     case_source_operation: u64,
 }
 
-fn api_operation_view(operation: &ai_revit_core::OperationRecord) -> ApiOperationView<'_> {
+fn api_operation_view(operation: &ai_cad_core::OperationRecord) -> ApiOperationView<'_> {
     if let OperationKind::EngineeringChanged {
         analysis_id,
         command:
-            ai_revit_core::engineering::EngineeringCommand::SaveCircularSnapshot { snapshot, .. },
+            ai_cad_core::engineering::EngineeringCommand::SaveCircularSnapshot { snapshot, .. },
     } = &operation.kind
     {
         let archive = snapshot.archive();
@@ -251,7 +251,7 @@ impl App {
         cx: &mut Cx,
         request: &agent_api::ApiCommand,
     ) -> Value {
-        ai_revit_geometry::refresh_gpu_compute_budget(gpu::compute_device_budget(cx));
+        ai_cad_geometry::refresh_gpu_compute_budget(gpu::compute_device_budget(cx));
         let revision_before = self.document.as_ref().map_or(0, Document::revision);
         let selection_before = self.selected_element;
         let elements_before = if matches!(request.method.as_str(), "document.open" | "open") {
@@ -442,7 +442,7 @@ impl App {
                 result["process_id"] = json!(std::process::id());
                 result["session_id"] = json!(api_session_id());
                 result["requested_policy"] = json!(
-                    std::env::var("AI_REVIT_GPU_MODE")
+                    std::env::var("AI_CAD_GPU_MODE")
                         .unwrap_or_else(|_| "nvidia-preferred".into())
                 );
                 let requested_nvidia = result["requested_policy"]
@@ -454,7 +454,7 @@ impl App {
                     .map(|vendor| vendor == 0x10de);
                 result["nvidia_match"] = json!(nvidia);
                 result["fallback_used"] = json!(nvidia.map(|matched| requested_nvidia && !matched));
-                result["compute"] = ai_revit_geometry::gpu_compute_observe();
+                result["compute"] = ai_cad_geometry::gpu_compute_observe();
                 Ok(result)
             }
             "document.info" => self.api_document_info().map_err(Into::into),
@@ -674,7 +674,7 @@ impl App {
                 self.require_api_token(request)?;
                 self.api_export_png(cx, &request.params).map_err(Into::into)
             }
-            method => Err(format!("unknown AI Revit API method: {method}").into()),
+            method => Err(format!("unknown AI CAD API method: {method}").into()),
         }
     }
 
@@ -727,7 +727,7 @@ impl App {
                 "geotech.slope.create", "geotech.slope.update", "geotech.slope.analyze", "geotech.slope.candidates"
             ],
             "authentication": {
-                "environment_variable": if cfg!(target_os = "linux") { Value::Null } else { json!("AI_REVIT_API_TOKEN") },
+                "environment_variable": if cfg!(target_os = "linux") { Value::Null } else { json!("AI_CAD_API_TOKEN") },
                 "source": if cfg!(target_os = "linux") { "private_fixed_0600_startup_token" } else { "environment" },
                 "required_for_write_methods": true,
                 "authenticated_read_methods": ["drawing.import.assets"],
@@ -847,13 +847,25 @@ impl App {
                 .to_json_string().map_err(|error|error.to_string())?;
             #[cfg(target_os = "linux")]
             if self.gui_persistence_enabled() {
+                if self.legacy_document_requires_copy {
+                    return Err("Сохраните проект прежнего формата в новый файл *.ai-cad.json вне изолированного окна проверки".into());
+                }
                 return self.gui_persistence_write(&path,bytes.as_bytes());
             }
-            file_guard::FilePolicy::from_environment()?.write_atomic(Path::new(&path),bytes.as_bytes())?;
+            let policy = file_guard::FilePolicy::from_environment()?;
+            if self.legacy_document_requires_copy {
+                if !path.to_ascii_lowercase().ends_with(".ai-cad.json") {
+                    return Err("Сохраните проект прежнего формата в новый файл *.ai-cad.json".into());
+                }
+                policy.write_new_atomic(Path::new(&path), bytes.as_bytes())?;
+            } else {
+                policy.write_atomic(Path::new(&path), bytes.as_bytes())?;
+            }
             Ok(())
         })();
         match result {
             Ok(()) => {
+                self.legacy_document_requires_copy = false;
                 self.ui.widget(cx, ids!(path_input)).set_text(cx, &path);
                 self.set_status(cx, &format!("Файл сохранен: {path}"));
                 Ok(json!({ "path": path, "saved": true }))
@@ -887,11 +899,12 @@ impl App {
     }
 
     pub(super) fn open_document_text(&mut self, cx: &mut Cx, path: &str, text: &str) -> Result<Value, String> {
-        match Document::from_json_str(text) {
-            Ok(document) => {
+        match Document::from_json_str_with_migration(text) {
+            Ok((document, legacy)) => {
                 let name = document.name().to_owned();
                 let revision = document.revision();
                 self.document = Some(document);
+                self.legacy_document_requires_copy = legacy;
                 self.api_document_generation = self.api_document_generation.saturating_add(1);
                 self.geometry_cache.invalidate_all();
                 self.selected_element = None;
@@ -1189,11 +1202,11 @@ impl App {
         let expected = crate::linux_lifecycle_wire::expected_token()
             .ok_or("LIFECYCLE_AUTH_NOT_INITIALIZED")?.to_owned();
         #[cfg(not(target_os = "linux"))]
-        let expected = std::env::var("AI_REVIT_API_TOKEN")
+        let expected = std::env::var("AI_CAD_API_TOKEN")
             .ok()
             .filter(|token| !token.is_empty())
             .ok_or_else(|| {
-                "mutating API methods are disabled because AI_REVIT_API_TOKEN is not set to a non-empty value".to_owned()
+                "mutating API methods are disabled because AI_CAD_API_TOKEN is not set to a non-empty value".to_owned()
             })?;
         let Some(provided) = request.token.as_deref().filter(|token| !token.is_empty()) else {
             return Err("mutating API method requires a valid token".to_owned());
@@ -1248,7 +1261,7 @@ mod geotech_circular_command_guard_tests {
 
     #[test]
     fn ordinary_typed_commands_and_reserved_user_keys_keep_the_existing_path() {
-        use ai_revit_core::engineering::{AnalysisCaseId, EngineeringCommand};
+        use ai_cad_core::engineering::{AnalysisCaseId, EngineeringCommand};
         let commands = vec![
             Command::DeleteElement {
                 element_id: ElementId::new(u64::MAX),
@@ -1274,7 +1287,7 @@ mod geotech_circular_command_guard_tests {
 
     #[test]
     fn saved_archive_operation_uses_borrowed_summary_and_ordinary_shape_is_unchanged() {
-        let fixture = ai_revit_core::test_fixtures::ensure_circular_archive_fixtures()
+        let fixture = ai_cad_core::test_fixtures::ensure_circular_archive_fixtures()
             .join("specified.native4.json");
         // Opening and projecting saved evidence must not calculate a new result.
         let document = Document::open(fixture).unwrap();
@@ -1284,7 +1297,7 @@ mod geotech_circular_command_guard_tests {
                 matches!(
                     operation.kind,
                     OperationKind::EngineeringChanged {
-                        command: ai_revit_core::engineering::EngineeringCommand::SaveCircularSnapshot { .. },
+                        command: ai_cad_core::engineering::EngineeringCommand::SaveCircularSnapshot { .. },
                         ..
                     }
                 )
@@ -1292,7 +1305,7 @@ mod geotech_circular_command_guard_tests {
             .expect("actual saved archive operation");
         let OperationKind::EngineeringChanged {
             command:
-                ai_revit_core::engineering::EngineeringCommand::SaveCircularSnapshot {
+                ai_cad_core::engineering::EngineeringCommand::SaveCircularSnapshot {
                     snapshot, ..
                 },
             ..
@@ -1330,7 +1343,7 @@ mod geotech_circular_command_guard_tests {
         assert!(!projected.as_object().unwrap().contains_key("archive"));
         assert!(!projected.as_object().unwrap().contains_key("kind"));
         // It cannot be decoded into an authoritative operation/command payload.
-        assert!(serde_json::from_value::<ai_revit_core::OperationRecord>(projected).is_err());
+        assert!(serde_json::from_value::<ai_cad_core::OperationRecord>(projected).is_err());
         let ordinary = document
             .operation_tree()
             .find(|operation| {
@@ -1352,7 +1365,7 @@ fn api_token_is_configured() -> bool {
     { return crate::linux_lifecycle_wire::expected_token().is_some(); }
     #[cfg(not(target_os = "linux"))]
     {
-    std::env::var("AI_REVIT_API_TOKEN")
+    std::env::var("AI_CAD_API_TOKEN")
         .ok()
         .is_some_and(|token| !token.is_empty())
     }

@@ -1,6 +1,6 @@
 //! Isolated host02 draft pinned to final durable-search foundation03 freeze.
 //! Real Document -> exact jobs02; no cloned Document, second history or runner.
-use ai_revit_core::{AnalysisCaseId, Document};
+use ai_cad_core::{AnalysisCaseId, Document};
 use geotech_core::circular::*;
 use geotech_gate8_jobs_draft::{self as jobs, CircularJobManager, JobLimits,
     JobMode, JobPhase, JobRequest, JobStatus, SourceBinding};
@@ -208,7 +208,7 @@ impl CircularHostController {
         Ok(())
     }
     fn resolve_bounded(&self, doc: &Document, ctx: &HostContext, case_id: u64)
-        -> Result<ai_revit_core::ResolvedCircularAnalysis, HostError> {
+        -> Result<ai_cad_core::ResolvedCircularAnalysis, HostError> {
         self.audit_source(doc, ctx, case_id)?;
         let case = doc.circular_case(AnalysisCaseId::new(case_id)).ok_or(HostError::UnknownCase)?;
         let ground = doc.ground_section(case.definition.ground_section_id).ok_or(HostError::NotReady)?;
@@ -324,7 +324,7 @@ impl CircularHostController {
     /// A caller can inspect actual typed saved fields within this borrow:
     /// ```no_run
     /// use geotech_host::{CircularHostController, HostContext, DecimalU64};
-    /// use ai_revit_core::Document;
+    /// use ai_cad_core::Document;
     /// fn inspect(host: &mut CircularHostController, doc: &Document, ctx: &HostContext) {
     ///     let saved = host.current_result(doc, ctx, DecimalU64(1)).unwrap();
     ///     let _ = (saved.request(), saved.output(), &saved.binding, &saved.worker_arithmetic);
@@ -334,7 +334,7 @@ impl CircularHostController {
     /// A result reference cannot survive owner-controller mutation:
     /// ```compile_fail
     /// use geotech_host::{CircularHostController, HostContext, DecimalU64};
-    /// use ai_revit_core::Document;
+    /// use ai_cad_core::Document;
     /// fn invalid(host: &mut CircularHostController, doc: &Document, ctx: &HostContext) {
     ///     let saved = host.current_result(doc, ctx, DecimalU64(1)).unwrap();
     ///     host.begin_shutdown();
@@ -344,7 +344,7 @@ impl CircularHostController {
     /// Nor can it survive mutation/replacement of the borrowed actual Document:
     /// ```compile_fail
     /// use geotech_host::{CircularHostController, HostContext, DecimalU64};
-    /// use ai_revit_core::Document;
+    /// use ai_cad_core::Document;
     /// fn invalid(host: &mut CircularHostController, doc: &mut Document, ctx: &HostContext) {
     ///     let saved = host.current_result(doc, ctx, DecimalU64(1)).unwrap();
     ///     *doc = Document::new("replacement").unwrap();

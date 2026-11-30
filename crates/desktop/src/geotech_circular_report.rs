@@ -106,7 +106,7 @@ impl App {
             // Admission streams borrowed data before the only save copy. The
             // compute cache/display and ready report coexist; encoded limits
             // and Core's conservative transaction reservation are not RSS caps.
-            admit_snapshot_copy(archive, ai_revit_core::MAX_CIRCULAR_SNAPSHOT_BYTES)?;
+            admit_snapshot_copy(archive, ai_cad_core::MAX_CIRCULAR_SNAPSHOT_BYTES)?;
             let archive_digest = archive.archive_digest.clone();
             let ground_source = key.binding.ground_source_operation.0;
             let case_source = key.binding.case_source_operation.0;

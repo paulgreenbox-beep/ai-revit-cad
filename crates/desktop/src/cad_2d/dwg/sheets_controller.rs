@@ -2,6 +2,24 @@
 
 use super::*;
 
+fn dwg_presentation_accepts(started: u64, current: u64, nwd_visible: bool) -> bool {
+    started == current && !nwd_visible
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::dwg_presentation_accepts;
+
+    #[test]
+    fn delayed_dwg_open_and_save_reopen_cannot_claim_nwd_or_returned_workspace() {
+        assert!(dwg_presentation_accepts(7, 7, false));
+        assert!(!dwg_presentation_accepts(7, 8, true));
+        assert!(!dwg_presentation_accepts(7, 9, false));
+        assert!(!dwg_presentation_accepts(8, 8, true));
+        assert!(dwg_presentation_accepts(9, 9, false));
+    }
+}
+
 impl App {
     pub(super) fn sheets_print_model_frame(&mut self, cx: &mut Cx) -> Result<(), String> {
         self.sheets_require_editor()?;
@@ -67,6 +85,17 @@ impl App {
     }
 
     pub(super) fn sheets_dwg_workspace_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        if self.ui.button(cx, ids!(ss_dwg_table_discard)).clicked(actions) {
+            if self.drawing_sheets_ui.dwg_frame_save.is_none()
+                && self.drawing_sheets_ui.acadsharp_pending.is_none()
+                && !self.mss_picker.operation_pending()
+                && self.drawing_sheets_ui.mss_dwg_draft.take().is_some()
+            {
+                self.sheets_refresh_dwg_draft_control(cx);
+                self.sheets_status(cx, "Несохранённый черновик таблицы DWG отброшен.");
+            }
+            return;
+        }
         if self.ui.button(cx, ids!(ss_dwg_block_open)).clicked(actions) {
             if let Err(error) = self.sheets_toggle_block_editor(cx) {
                 self.sheets_status(cx, error);
@@ -263,6 +292,9 @@ impl App {
 
     pub(super) fn sheets_start_acadsharp(&mut self, cx: &mut Cx, preview_clicked: bool, refresh_spaces: bool) {
         let source = self.ui.text_input(cx, ids!(ss_dwg_source)).text();
+        let expected_source = self.drawing_sheets_ui.mss_dwg_source.as_deref()
+            .filter(|path| *path == Path::new(&source))
+            .and(self.drawing_sheets_ui.mss_dwg_source_sha256.clone());
         let space_handle = self.ui.text_input(cx, ids!(ss_acad_space)).text();
         let units = self.ui.text_input(cx, ids!(ss_acad_units)).text();
         let model_region = match parse_dwg_model_region(&self.ui.text_input(cx, ids!(ss_acad_model_region)).text()) {
@@ -393,6 +425,9 @@ impl App {
         let is_native_anchor = native_anchor_job.is_some();
         let started = std::thread::Builder::new().name("acadsharp-ui-read".into()).spawn(move || {
             let read = App::drawing_acadsharp_ui_read(&background_params).and_then(|source| {
+                if expected_source.as_ref().is_some_and(|hash| *hash != source.drawing.source_sha256) {
+                    return Err("Исходный DWG изменился. Откройте файл заново.".into());
+                }
                 let handle = background_params["options"]["space_handle"].as_str();
                 let mut anchor_size = None;
                 let mut native_anchor_result = None;
@@ -453,6 +488,7 @@ impl App {
             return;
         }
         self.drawing_sheets_ui.acadsharp_pending = Some(AcadSharpUiPending {
+            open_source: None,
             operation,
             parameters: params,
             binding,
@@ -461,6 +497,7 @@ impl App {
             native_anchor: is_native_anchor,
             result,
         });
+        self.sheets_refresh_dwg_draft_control(cx);
         self.sheets_acadsharp_enable_requests(cx, false);
         self.ui.label(cx, ids!(ss_acad_readback)).set_text(cx,
             if is_native_anchor { "Проверка параметров анкера в DWG…" } else { "Чтение исходного файла DWG/DXF…" });
@@ -478,12 +515,22 @@ impl App {
         let Some(pending) = self.drawing_sheets_ui.acadsharp_pending.take() else {
             return;
         };
+        self.sheets_refresh_dwg_draft_control(cx);
         self.sheets_acadsharp_enable_requests(cx, true);
         let refresh_anchor = std::mem::take(&mut self.drawing_sheets_ui.anchor_refresh_queued);
-        let same_drawing = self.drawing_sheets_ui.dwg_active
+        let nwd_visible = self.nwd_preview_is_visible();
+        let same_drawing = !nwd_visible
+            && (self.drawing_sheets_ui.dwg_active || pending.open_source.is_some())
             && self.sheets_binding().as_ref() == Some(&pending.binding)
             && self.drafting_current_drawing_id() == pending.drawing_id;
-        if !same_drawing || pending.generation != self.drawing_sheets_ui.acadsharp_generation {
+        if !same_drawing || !dwg_presentation_accepts(
+            pending.generation, self.drawing_sheets_ui.acadsharp_generation, nwd_visible,
+        ) {
+            if let Some((_, report_picker)) = pending.open_source {
+                if report_picker { self.mss_picker.complete_dwg_open(false); }
+                self.set_status(cx, "Контекст изменился. Повторите открытие DWG.");
+                return;
+            }
             if same_drawing && refresh_anchor {
                 self.sheets_start_acadsharp(cx, true, false);
                 return;
@@ -497,7 +544,19 @@ impl App {
             source, layout, anchor_size, anchor_target, native_anchor_target,
             native_anchor_result, search, tables,
         }| {
+            let source_hash = source.drawing.source_sha256.clone();
+            if pending.open_source.is_some() {
+                let ui = &self.drawing_sheets_ui;
+                let draft = ui.mss_dwg_draft.as_ref().or_else(|| ui.mss_dwg_grid.as_ref().filter(|grid| grid.edited()));
+                if draft.is_some_and(|draft| draft.sheet.sha256 != source_hash) {
+                    return Err("Исходный DWG черновика изменился. Сверьте исходный файл или отбросьте черновик.".into());
+                }
+            }
             let result = self.drawing_acadsharp_ui_request(cx, pending.operation.method(), &pending.parameters, source)?;
+            if let Some((path, report_picker)) = &pending.open_source {
+                self.sheets_activate_mss_dwg(cx, path, source_hash);
+                if *report_picker { self.mss_picker.complete_dwg_open(true); }
+            }
             if let Some(search) = search {
                 self.drawing_sheets_ui.acadsharp_index = search;
                 self.sheets_refresh_acadsharp_spaces(cx);
@@ -562,6 +621,11 @@ impl App {
                 }
             }
             Err(error) => {
+                if let Some((_, report_picker)) = pending.open_source {
+                    if report_picker { self.mss_picker.complete_dwg_open(false); }
+                    self.set_status(cx, &format!("DWG не открыт: {error}"));
+                    return;
+                }
                 if pending.native_anchor {
                     self.drawing_sheets_ui.native_anchor.error = Some(error.clone());
                     self.ui.label(cx, ids!(ss_acad_anchor_length_readback)).set_text(cx, &error);
@@ -627,6 +691,8 @@ impl App {
                             expected_revision,
                             command_id: acadsharp_command_id(),
                         });
+                    self.ui.button(cx, ids!(ss_acad_import))
+                        .set_enabled(cx, self.drawing_sheets_ui.acadsharp_preview.is_some());
                 }
                 if matches!(operation, AcadSharpUiOperation::Import) && value.get("committed").and_then(Value::as_bool) == Some(true) {
                     self.sheets_invalidate_dwg(cx, "Чертёж изменён после импорта.");
@@ -671,30 +737,31 @@ impl App {
     }
 
     pub(super) fn sheets_acadsharp_enable_requests(&self, cx: &mut Cx, enabled: bool) {
-        for path in [ids!(ss_acad_preview), ids!(ss_acad_import)] {
-            self.ui.button(cx, path).set_enabled(cx, enabled);
-        }
+        self.ui.button(cx, ids!(ss_acad_preview)).set_enabled(cx, enabled);
+        self.ui.button(cx, ids!(ss_acad_import))
+            .set_enabled(cx, enabled && self.drawing_sheets_ui.acadsharp_preview.is_some());
     }
 
     pub(super) fn sheets_set_frame_editor(&mut self, cx: &mut Cx, frame: Option<FrameSheet>) {
-        self.ui.widget(cx, ids!(ss_dwg_format_panel)).set_visible(cx, frame.is_some());
-        let Some(frame) = frame else {
-            self.drawing_sheets_ui.dwg_frame = None;
+        let editor = frame.as_ref().and_then(|sheet| {
+            sheet.format.alternate().map(|(target, index)| (sheet.format.name(), target, index))
+        });
+        self.ui.widget(cx, ids!(ss_dwg_format_panel)).set_visible(cx, editor.is_some());
+        self.drawing_sheets_ui.dwg_frame = frame;
+        let Some((format, target, index)) = editor else {
             self.drawing_sheets_ui.dwg_frame_target = None;
             self.drawing_sheets_ui.dwg_block_editor = None;
             self.ui.widget(cx, ids!(ss_dwg_block_panel)).set_visible(cx, false);
             return;
         };
-        let target = frame.format.alternate();
-        let name = match frame.format { DwgFrameFormat::A3 => "Формат рамки A3", DwgFrameFormat::A4 => "Формат рамки A4" };
-        self.ui.label(cx, ids!(ss_dwg_frame_current)).set_text(cx, name);
-        self.drawing_sheets_ui.dwg_frame = Some(frame);
-        self.ui.drop_down(cx, ids!(ss_dwg_frame_target)).set_selected_item(cx, target.index());
+        self.ui.label(cx, ids!(ss_dwg_frame_current)).set_text(cx, &format!("Формат рамки {format}"));
+        self.ui.drop_down(cx, ids!(ss_dwg_frame_target)).set_selected_item(cx, index);
         self.sheets_set_frame_target(cx, target);
     }
 
     pub(super) fn sheets_set_frame_target(&mut self, cx: &mut Cx, target: DwgFrameFormat) {
         let Some(frame) = &self.drawing_sheets_ui.dwg_frame else { return };
+        if frame.format.alternate().is_none() || target.alternate().is_none() { return; }
         self.drawing_sheets_ui.dwg_frame_target = Some(target);
         let stem = Path::new(&frame.source).file_stem().and_then(|name| name.to_str()).unwrap_or("Лист");
         self.ui.text_input(cx, ids!(ss_dwg_frame_output)).set_text(cx, &format!("{stem}-{}.dwg", target.name()));
@@ -710,21 +777,29 @@ impl App {
             move || dwg_frame_format::save_as(sheet, format, output))
     }
 
-    pub(super) fn sheets_begin_dwg_save(&mut self, cx: &mut Cx, space_handle: String, kind: DwgSaveKind, description: String,
-        save: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), String> {
-        if self.drawing_sheets_ui.dwg_frame_save.is_some() || self.drawing_sheets_ui.acadsharp_pending.is_some() {
+    pub(super) fn sheets_begin_dwg_save<T: Into<DwgSavedCopy>>(
+        &mut self, cx: &mut Cx, space_handle: String, kind: DwgSaveKind, description: String,
+        save: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.nwd_preview_is_visible() || self.drawing_sheets_ui.dwg_frame_save.is_some()
+            || self.drawing_sheets_ui.acadsharp_pending.is_some()
+        {
             return Err("Дождитесь окончания записи или чтения DWG.".into());
         }
         let (sender, result) = sync_channel(1);
         std::thread::Builder::new().name("dwg-frame-save".into()).spawn(move || {
-            if sender.send(save()).is_ok() {
+            if sender.send(save().map(Into::into)).is_ok() {
                 SignalToUI::set_ui_signal();
             }
         }).map_err(|error| error.to_string())?;
         self.sheets_status(cx, format!("Запись копии DWG {description}…"));
         self.drawing_sheets_ui.dwg_frame_save = Some(DwgFrameSave {
-            generation: self.drawing_sheets_ui.acadsharp_generation, space_handle, kind, description, result,
+            generation: self.drawing_sheets_ui.acadsharp_generation,
+            table_stamp: (kind == DwgSaveKind::Table).then(|| self.drawing_sheets_ui.mss_dwg_grid
+                .as_ref().map(|grid| (grid.epoch, grid.revision))).flatten(),
+            space_handle, kind, description, result,
         });
+        self.sheets_refresh_dwg_draft_control(cx);
         self.ui.button(cx, ids!(ss_dwg_frame_save)).set_enabled(cx, false);
         self.sheets_acadsharp_enable_requests(cx, false);
         self.sheets_refresh_signature_actions(cx);
@@ -747,13 +822,14 @@ impl App {
         self.sheets_refresh_signature_actions(cx);
         let anchor_save = pending.kind == DwgSaveKind::Fastener;
         let table_save = pending.kind == DwgSaveKind::Table;
-        let path = match saved {
-            Ok(path) => path,
+        let DwgSavedCopy { path, sha256 } = match saved {
+            Ok(copy) => copy,
             Err(error) => {
                 self.sheets_status(cx, error);
                 if anchor_save || table_save {
                     self.mss_picker.complete_dwg_save(false);
                 }
+                self.sheets_refresh_dwg_draft_control(cx);
                 return;
             }
         };
@@ -761,15 +837,28 @@ impl App {
         if anchor_save || table_save {
             self.mss_picker.complete_dwg_save(true);
         }
-        if self.drawing_sheets_ui.dwg_active && pending.generation == self.drawing_sheets_ui.acadsharp_generation {
+        if let Some(stamp) = pending.table_stamp {
+            let saved_grid = |grid: &crate::cad_2d::dwg::mss_dwg_grid::DwgGrid| (grid.epoch, grid.revision) == stamp;
+            let ui = &mut self.drawing_sheets_ui;
+            if ui.mss_dwg_grid.as_ref().is_some_and(saved_grid) { ui.mss_dwg_grid = None; }
+            if ui.mss_dwg_draft.as_ref().is_some_and(saved_grid) { ui.mss_dwg_draft = None; }
+        }
+        self.sheets_refresh_dwg_draft_control(cx);
+        if self.drawing_sheets_ui.dwg_active && dwg_presentation_accepts(
+            pending.generation, self.drawing_sheets_ui.acadsharp_generation, self.nwd_preview_is_visible(),
+        ) {
             if anchor_save {
-                if let Err(error) = self.sheets_open_mss_dwg(cx, &path) {
+                let opened = crate::file_guard::FilePolicy::from_environment()
+                    .and_then(|policy| policy.read(&path, cad_interop::acadsharp::MAX_CAD_SOURCE_BYTES as u64))
+                    .and_then(|(path, bytes)| self.sheets_open_mss_dwg(cx, path, bytes, false));
+                if let Err(error) = opened {
                     self.sheets_status(cx, format!("Копия DWG сохранена. Повторное открытие: {error}"));
                 }
                 return;
             }
             if table_save {
                 self.drawing_sheets_ui.mss_dwg_source = Some(path.clone());
+                self.drawing_sheets_ui.mss_dwg_source_sha256 = sha256;
             }
             self.ui.text_input(cx, ids!(ss_dwg_source)).set_text(cx, &path.to_string_lossy());
             self.ui.text_input(cx, ids!(ss_acad_space)).set_text(cx, &pending.space_handle);
@@ -879,12 +968,57 @@ impl App {
     }
 
     pub(super) fn sheets_clear_acadsharp_layout(&mut self, cx: &mut Cx) {
-        self.drawing_sheets_ui.mss_dwg_grid = None;
+        self.sheets_detach_mss_dwg_grid(cx);
         self.sheets_set_dwg_tables(cx,Vec::new());
         self.sheets_set_frame_editor(cx, None);
         if self.drawing_sheets_ui.acadsharp_layout.take().is_some() {
             self.drawing_sheets_apply_visibility(cx);
         }
+    }
+
+    fn sheets_refresh_dwg_draft_control(&self, cx: &mut Cx) {
+        let ui = &self.drawing_sheets_ui;
+        self.ui.widget(cx, ids!(ss_dwg_table_discard)).set_visible(cx, ui.mss_dwg_draft.is_some());
+        self.ui.button(cx, ids!(ss_dwg_table_discard))
+            .set_enabled(cx, ui.dwg_frame_save.is_none() && ui.acadsharp_pending.is_none());
+    }
+
+    pub(super) fn sheets_detach_mss_dwg_grid(&mut self, cx: &mut Cx) {
+        let ui = &mut self.drawing_sheets_ui;
+        if let Some(grid) = ui.mss_dwg_grid.take().filter(|grid| grid.edited()) {
+            // Binding admission requires the retained draft to be reattached first.
+            debug_assert!(ui.mss_dwg_draft.is_none());
+            ui.mss_dwg_draft = Some(grid);
+        }
+        self.sheets_refresh_dwg_draft_control(cx);
+    }
+
+    pub(crate) fn sheets_mss_dwg_grid_ready(&self) -> bool {
+        let ui = &self.drawing_sheets_ui;
+        ui.active && ui.dwg_active && !self.nwd_preview_is_visible()
+            && ui.cad_binding.as_ref().is_some_and(|(binding, drawing)| {
+                self.sheets_binding().as_ref() == Some(binding) && self.drafting_current_drawing_id() == *drawing
+            })
+    }
+
+    pub(super) fn sheets_resume_mss_dwg_draft(&mut self, cx: &mut Cx) -> bool {
+        let ui = &self.drawing_sheets_ui;
+        let Some(draft) = &ui.mss_dwg_draft else { return false; };
+        if ui.acadsharp_pending.is_some() || ui.dwg_frame_save.is_some() {
+            self.sheets_status(cx, "Черновик таблицы сохранён в сеансе. Дождитесь завершения операции DWG.");
+            return true;
+        }
+        let sheet = draft.sheet.clone();
+        self.drawing_sheets_ui.mss_dwg_source = Some(PathBuf::from(&sheet.source));
+        self.drawing_sheets_ui.mss_dwg_source_sha256 = Some(sheet.sha256);
+        self.ui.text_input(cx, ids!(ss_dwg_source)).set_text(cx, &sheet.source);
+        self.ui.text_input(cx, ids!(ss_acad_space)).set_text(cx, &sheet.space_handle);
+        self.sheets_set_anchor_target(cx, None);
+        for field in [ids!(ss_acad_units), ids!(ss_acad_model_region), ids!(ss_acad_dynamic_input)] {
+            self.ui.text_input(cx, field).set_text(cx, "");
+        }
+        self.sheets_start_acadsharp(cx, true, true);
+        true
     }
 
     pub(super) fn sheets_set_dwg_tables(&mut self, cx: &mut Cx, tables: Vec<DwgTableClipboard>) {
@@ -906,8 +1040,25 @@ impl App {
         let (Some(sheet), [table]) = (&ui.dwg_frame, ui.dwg_tables.as_slice()) else { return; };
         if !ui.dwg_active || ui.mss_dwg_source.as_deref() != Some(Path::new(&sheet.source)) { return; }
         let (Ok(cells), Some(epoch)) = (&table.cells, ui.mss_dwg_epoch.checked_add(1)) else { return; };
+        if !dwg_frame_format::native_table_pilot_supported(sheet, &table.handle, cells) {
+            self.sheets_status(cx, "Таблица открыта для просмотра. Запись требует проверенного макета NX и таблицы 7 × 4 или 7 × 5.");
+            return;
+        }
+        let mut grid = match &ui.mss_dwg_draft {
+            Some(draft) if !draft.matches_source(sheet, &table.handle, cells) => {
+                self.sheets_status(cx, "Черновик таблицы сохранён в сеансе. Откройте исходный DWG и макет или отбросьте черновик.");
+                return;
+            }
+            _ => ui.mss_dwg_draft.take()
+                .unwrap_or_else(|| crate::cad_2d::dwg::mss_dwg_grid::DwgGrid::new(
+                    sheet.clone(), table.handle.clone(), epoch, cells.clone(),
+                )),
+        };
+        // Every new visual attachment invalidates bindings issued by an earlier view.
+        grid.epoch = epoch;
         ui.mss_dwg_epoch = epoch;
-        ui.mss_dwg_grid = Some(crate::cad_2d::dwg::mss_dwg_grid::DwgGrid::new(sheet.clone(), table.handle.clone(), epoch, cells.clone()));
+        ui.mss_dwg_grid = Some(grid);
+        self.sheets_refresh_dwg_draft_control(cx);
         self.sheets_refresh_mss_dwg_cells(cx);
     }
 
@@ -932,19 +1083,65 @@ impl App {
     }
 
     pub(crate) fn mss_dwg_grid_history(&mut self, cx: &mut Cx, redo: bool) -> bool {
-        if !self.drawing_sheets_ui.dwg_active { return false; }
-        let Some(grid) = &mut self.drawing_sheets_ui.mss_dwg_grid else { return false; };
-        if self.drawing_sheets_ui.dwg_frame_save.is_none() && grid.step(redo) {
+        let ui = &self.drawing_sheets_ui;
+        if !self.mss_dwg_picker() || self.nwd_preview_is_visible() || !ui.active || !ui.dwg_active
+            || (ui.mss_dwg_grid.is_none() && ui.mss_dwg_draft.is_none()
+                && ui.acadsharp_pending.is_none() && ui.dwg_frame_save.is_none())
+        {
+            return false;
+        }
+        if self.mss_picker.operation_pending() || ui.acadsharp_pending.is_some()
+            || ui.dwg_frame_save.is_some() || !self.sheets_mss_dwg_grid_ready() || ui.mss_dwg_grid.is_none()
+        {
+            self.sheets_status(cx, "История таблицы DWG недоступна до завершения операции и открытия исходного макета.");
+            return true;
+        }
+        if self.drawing_sheets_ui.mss_dwg_grid.as_mut().is_some_and(|grid| grid.step(redo)) {
             self.sheets_refresh_mss_dwg_cells(cx);
         }
         true
     }
 
-    pub(crate) fn sheets_open_mss_dwg(&mut self, cx: &mut Cx, source: &Path) -> Result<(), String> {
+    pub(crate) fn sheets_open_mss_dwg(
+        &mut self, cx: &mut Cx, source: PathBuf, bytes: Vec<u8>, report_picker: bool,
+    ) -> Result<(), String> {
+        if self.nwd_preview_is_visible() {
+            return Err("Вернитесь из NWD, чтобы открыть DWG.".into());
+        }
         if self.drawing_sheets_ui.acadsharp_pending.is_some() || self.drawing_sheets_ui.dwg_frame_save.is_some() {
             return Err("Дождитесь окончания операции DWG.".into());
         }
-        self.prepare_dwg_preview_drawing(cx)?;
+        let ui = &self.drawing_sheets_ui;
+        let draft = ui.mss_dwg_draft.as_ref().or_else(|| ui.mss_dwg_grid.as_ref().filter(|grid| grid.edited()));
+        if draft.is_some_and(|draft| Path::new(&draft.sheet.source) != source.as_path()) {
+            return Err("Есть черновик таблицы другого DWG. Вернитесь в DWG, сохраните или отбросьте его.".into());
+        }
+        let binding = self.sheets_binding().ok_or("Документ не открыт.")?;
+        let parameters = json!({"path":source.to_string_lossy(),"options":{}});
+        let worker_parameters = parameters.clone();
+        let worker_source = source.clone();
+        let (sender, result) = sync_channel(1);
+        std::thread::Builder::new().name("mss-dwg-open".into()).spawn(move || {
+            let read = App::drawing_acadsharp_ui_read_selected(&worker_parameters, &worker_source, &bytes)
+                .map(|source| AcadSharpUiRead {
+                    search: Some(AcadSharpSearchIndex::from_drawing(&source.drawing)),
+                    anchor_target: anchor_control_target(&source.drawing),
+                    native_anchor_target: anchor_edit_target(&source.drawing),
+                    source, layout: None, anchor_size: None, native_anchor_result: None, tables: Vec::new(),
+                });
+            if sender.send(read).is_ok() { SignalToUI::set_ui_signal(); }
+        }).map_err(|error| error.to_string())?;
+        self.drawing_sheets_ui.acadsharp_pending = Some(AcadSharpUiPending {
+            open_source: Some((source, report_picker)), operation: AcadSharpUiOperation::Preview,
+            parameters, binding, drawing_id: self.drafting_current_drawing_id(),
+            generation: self.drawing_sheets_ui.acadsharp_generation, native_anchor: false, result,
+        });
+        self.sheets_refresh_dwg_draft_control(cx);
+        self.set_status(cx, "Проверяется выбранный DWG…");
+        Ok(())
+    }
+
+    fn sheets_activate_mss_dwg(&mut self, cx: &mut Cx, source: &Path, source_hash: String) {
         self.drawing_sheets_set_active(cx, true);
         self.drawing_sheets_ui.dwg_active = true;
         self.drawing_sheets_apply_visibility(cx);
@@ -955,16 +1152,18 @@ impl App {
         self.sheets_refresh_acadsharp_drawing(cx);
         self.sheets_clear_acadsharp_spaces(cx);
         self.drawing_sheets_ui.mss_dwg_source = Some(source.to_path_buf());
+        self.drawing_sheets_ui.mss_dwg_source_sha256 = Some(source_hash);
         self.ui.text_input(cx, ids!(ss_dwg_source)).set_text(cx, &source.to_string_lossy());
         self.sheets_set_anchor_target(cx, None);
         for field in [ids!(ss_acad_space), ids!(ss_acad_units), ids!(ss_acad_model_region), ids!(ss_acad_dynamic_input)] {
             self.ui.text_input(cx, field).set_text(cx, "");
         }
-        self.sheets_start_acadsharp(cx, true, true);
-        Ok(())
     }
 
     pub(crate) fn sheets_save_mss_dwg(&mut self, cx: &mut Cx, root: PathBuf, path: PathBuf, payload: PathBuf) -> Result<(), String> {
+        if !self.sheets_mss_dwg_grid_ready() {
+            return Err("Откройте макет со спецификацией DWG.".into());
+        }
         let grid = self.drawing_sheets_ui.mss_dwg_grid.as_ref().ok_or("Откройте макет со спецификацией DWG.")?;
         if !grid.edited() { return Err("Нет изменений спецификации для записи.".into()); }
         let (sheet, table, cells) = (grid.sheet.clone(), grid.table.clone(), grid.cells.clone());
@@ -1333,6 +1532,14 @@ impl App {
         self.drawing_sheets_ui.acadsharp_preview = None;
         self.drawing_sheets_ui.acadsharp_generation =
             self.drawing_sheets_ui.acadsharp_generation.wrapping_add(1);
+    }
+
+    pub(crate) fn sheets_fence_nwd_presentation(&mut self, cx: &mut Cx) {
+        self.sheets_invalidate_acadsharp_request();
+        self.drawing_sheets_ui.anchor_refresh_queued = false;
+        let idle = self.drawing_sheets_ui.acadsharp_pending.is_none()
+            && self.drawing_sheets_ui.dwg_frame_save.is_none();
+        self.sheets_acadsharp_enable_requests(cx, idle);
     }
 
     pub(super) fn sheets_acadsharp_error(&mut self, cx: &mut Cx, error: &str) {

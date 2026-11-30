@@ -1,7 +1,7 @@
 //! Bounded derived XY mesh sections. No drafting authority or persistent edge IDs.
 use super::*;
-use ai_revit_core::{DrawingId, ViewDefinitionId};
-use ai_revit_geometry::SectionPlane;
+use ai_cad_core::{DrawingId, ViewDefinitionId};
+use ai_cad_geometry::SectionPlane;
 use drafting_core::Point2 as DraftPoint;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -232,12 +232,12 @@ impl BimUnderlayCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{
+    use ai_cad_core::{
         BUILTIN_WALL_CLASS_ID, DraftCommand, DraftCoordinateSystem, DraftGeometry, DraftPoint2,
         DraftSourceReference, DraftStyle, WallSpec,
     };
 
-    fn commit(d: &mut Document, id: &str, commands: Vec<Command>) -> ai_revit_core::CommitReceipt {
+    fn commit(d: &mut Document, id: &str, commands: Vec<Command>) -> ai_cad_core::CommitReceipt {
         let mut transaction = d.begin_transaction(id, d.revision());
         for command in commands {
             transaction.push(command);

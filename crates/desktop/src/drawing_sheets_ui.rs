@@ -97,7 +97,7 @@ script_mod! {
                 ss_custom_height := TextInput{width: Fill height: 30 empty_text: "Высота, мм"}
             }
             ss_border_mm := TextInput{width: Fill height: 30 empty_text: "Отступ рамки, мм"}
-            ss_sheet_decoration := DropDown{width: Fill labels: ["Исходная рамка DWG", "Рамка AI Revit", "Без рамки"]}
+            ss_sheet_decoration := DropDown{width: Fill labels: ["Исходная рамка DWG", "Рамка AI CAD", "Без рамки"]}
             ss_sheet_apply := Button{width: Fill text: "Применить параметры листа"}
 
             Hr{}
@@ -215,6 +215,7 @@ script_mod! {
             ss_acad_import := Button{width: Fill text: "Импортировать прямой предпросмотр"}
             ss_dwg_table_selector := DropDown{width: Fill labels: ["В пространстве нет таблиц"]}
             ss_dwg_table_copy := Button{width: Fill text: "Копировать ячейки DWG в TSV"}
+            ss_dwg_table_discard := Button{width: Fill visible: false text: "Отбросить черновик таблицы DWG"}
             ss_dwg_table_tsv := TextInput{width: Fill height: 66 is_multiline: true is_read_only: true empty_text: "Данные выбранной таблицы DWG"}
             ss_frame_print := View{width: Fill height: Fit flow: Down spacing: 6 visible: false
                 ss_frame_format := DropDown{width: Fill labels: ["По исходному штампу", "A4", "A3", "A2", "A1", "A0"]}
@@ -502,10 +503,11 @@ impl AcadSharpUiOperation {
 }
 
 struct AcadSharpUiPending {
+    open_source: Option<(PathBuf, bool)>,
     operation: AcadSharpUiOperation,
     parameters: Value,
     binding: SheetUiBinding,
-    drawing_id: Option<ai_revit_core::DrawingId>,
+    drawing_id: Option<ai_cad_core::DrawingId>,
     generation: u64,
     native_anchor: bool,
     result: Receiver<Result<AcadSharpUiRead, String>>,
@@ -535,11 +537,27 @@ enum DwgSaveKind {
 }
 
 struct DwgFrameSave {
+    table_stamp: Option<(u64, u64)>,
     generation: u64,
     space_handle: String,
     kind: DwgSaveKind,
     description: String,
-    result: Receiver<Result<PathBuf, String>>,
+    result: Receiver<Result<DwgSavedCopy, String>>,
+}
+
+struct DwgSavedCopy {
+    path: PathBuf,
+    sha256: Option<String>,
+}
+
+impl From<PathBuf> for DwgSavedCopy {
+    fn from(path: PathBuf) -> Self { Self { path, sha256: None } }
+}
+
+impl From<dwg_frame_format::VerifiedTableCopy> for DwgSavedCopy {
+    fn from(copy: dwg_frame_format::VerifiedTableCopy) -> Self {
+        Self { path: copy.path, sha256: Some(copy.sha256) }
+    }
 }
 
 #[derive(Default)]
@@ -628,8 +646,10 @@ pub(super) struct DrawingSheetsUi {
     dwg_tables: Vec<DwgTableClipboard>,
     selected_dwg_table: usize,
     pub(super) mss_dwg_grid: Option<crate::cad_2d::dwg::mss_dwg_grid::DwgGrid>,
+    mss_dwg_draft: Option<crate::cad_2d::dwg::mss_dwg_grid::DwgGrid>,
     mss_dwg_epoch: u64,
     pub(super) mss_dwg_source: Option<PathBuf>,
+    mss_dwg_source_sha256: Option<String>,
     page: usize,
     binding: Option<SheetUiBinding>,
     sheet_dirty: bool,
@@ -639,7 +659,7 @@ pub(super) struct DrawingSheetsUi {
     orientation_index: usize,
     decoration_index: usize,
     frame_format_index: usize,
-    frame_import: Option<(SheetUiBinding, ai_revit_core::DrawingId, drafting_core::ImportAssetId)>,
+    frame_import: Option<(SheetUiBinding, ai_cad_core::DrawingId, drafting_core::ImportAssetId)>,
     sheet_draft: Option<Sheet>,
     viewport_draft: Option<SheetViewport>,
     compiled: Option<CompiledSheetSet>,
@@ -656,7 +676,7 @@ pub(super) struct DrawingSheetsUi {
     dwg_dimensions: [f64;2],
     dwg_render_key: Option<String>,
     hint_dirty: Option<bool>,
-    cad_binding: Option<(SheetUiBinding,Option<ai_revit_core::DrawingId>)>,
+    cad_binding: Option<(SheetUiBinding,Option<ai_cad_core::DrawingId>)>,
     dwg_report_kind: u8,
     acadsharp_allow_losses: bool,
     acadsharp_preview: Option<AcadSharpUiPreview>,
@@ -710,7 +730,7 @@ impl App {
         }
         self.drawing_sheets_ui.active = active;
         self.drawing_sheets_ui.dwg_active = false;
-        self.drawing_sheets_ui.mss_dwg_grid = None;
+        self.sheets_detach_mss_dwg_grid(cx);
         self.sheets_invalidate_acadsharp_request();
         self.drawing_sheets_ui.acadsharp_layout = None;
         self.drawing_sheets_ui.drag = None;
@@ -1406,7 +1426,9 @@ impl App {
             self.drawing_sheets_ui.dwg_active = true;
             self.drawing_sheets_apply_visibility(cx);
             self.sheets_refresh_acadsharp_drawing(cx);
-            self.sheets_status(cx,"Просмотр DWG работает с временными данными; Document изменится только после импорта.");
+            if !self.sheets_resume_mss_dwg_draft(cx) {
+                self.sheets_status(cx,"Просмотр DWG работает с временными данными; Document изменится только после импорта.");
+            }
             return;
         }
         if self.ui.button(cx,ids!(ss_model_tab)).clicked(actions){self.drawing_sheets_set_active(cx,false);return}

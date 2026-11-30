@@ -1,8 +1,8 @@
-use ai_revit_core::{
+use ai_cad_core::{
     BUILTIN_WALL_CLASS_ID, BUILTIN_WINDOW_CLASS_ID, Command, DeleteStrategy, Document, ElementId,
     ElementKind, OpeningSpec, Point2, PropertyDef, PropertyType, PropertyValue, WallSpec,
 };
-use ai_revit_geometry::{
+use ai_cad_geometry::{
     GeometryBackend, GeometryCache, GeometryInput, GeometryOptions, MeshGeometryBackend,
     RepresentationQuality, SectionPlane, object_id_for, project_dirty_document,
 };
@@ -15,7 +15,7 @@ fn execute(
     document: &mut Document,
     command_id: &str,
     commands: Vec<Command>,
-) -> ai_revit_core::CommitReceipt {
+) -> ai_cad_core::CommitReceipt {
     let mut transaction = document.begin_transaction(command_id, document.revision());
     for command in commands {
         transaction.push(command);
@@ -263,7 +263,7 @@ fn derive_host_directly(
     document: &Document,
     wall_id: ElementId,
     opening_ids: &[ElementId],
-) -> ai_revit_geometry::DerivedGeometry {
+) -> ai_cad_geometry::DerivedGeometry {
     let mut derived_from = vec![wall_id];
     derived_from.extend(opening_ids.iter().copied());
     derived_from.sort_unstable();

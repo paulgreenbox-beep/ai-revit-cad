@@ -1,7 +1,7 @@
-use ai_revit_core::{
+use ai_cad_core::{
     Command, Document, ElementId, ElementKind, FloorSpec, OpeningSpec, Point2, SpaceSpec,
 };
-use ai_revit_geometry::{
+use ai_cad_geometry::{
     GeometryBackend, GeometryCache, GeometryInput, GeometryOptions, MeshGeometryBackend,
     RepresentationQuality, SectionPlane,
 };
@@ -21,7 +21,7 @@ fn floor_fixture(native_hole: bool) -> (Document, ElementId, ElementId) {
     let mut tx = doc.begin_transaction("create fixture", doc.revision());
     tx.push(Command::CreateElement {
         name: "Floor".into(),
-        class_id: ai_revit_core::BUILTIN_FLOOR_CLASS_ID.into(),
+        class_id: ai_cad_core::BUILTIN_FLOOR_CLASS_ID.into(),
         kind: ElementKind::Floor(FloorSpec {
             boundary: vec![
                 Point2::new(0.0, 0.0),
@@ -135,7 +135,7 @@ fn space_has_no_inferred_mass_and_capabilities_never_claim_exact_geometry() {
     let mut tx = doc.begin_transaction("create space", doc.revision());
     tx.push(Command::CreateElement {
         name: "Space".into(),
-        class_id: ai_revit_core::BUILTIN_SPACE_CLASS_ID.into(),
+        class_id: ai_cad_core::BUILTIN_SPACE_CLASS_ID.into(),
         kind: ElementKind::Space(SpaceSpec {
             boundary: Some(square(0.0, 0.0, 4.0)),
             metadata: Default::default(),

@@ -1,4 +1,4 @@
-use ai_revit_core::{
+use ai_cad_core::{
     Command, ConfiguratorAnalysisReadiness, ConfiguratorAnalysisRequest, Document,
     EngineeringSnapshotStatus, EngineeringSourceIdentity, FoundationAssignmentGroup,
     STRUCTURAL_CONFIGURATOR_NATIVE_FORMAT_VERSION, StructuralConfiguratorCommand,
@@ -92,7 +92,7 @@ impl SourceIdentity {
         let source_manifest_sha256 = self.source_manifest_sha256.clone().ok_or_else(|| {
             CliError::new(
                 "source_manifest_binding_required",
-                "analysis requires a valid compile-time AI_REVIT_SC_COMPILED_SOURCE_MANIFEST_SHA256",
+                "analysis requires a valid compile-time AI_CAD_SC_COMPILED_SOURCE_MANIFEST_SHA256",
             )
         })?;
         Ok(EngineeringSourceIdentity {
@@ -437,7 +437,7 @@ fn create_fixture_document(
 ) -> CliResult<Value> {
     let output_path = checked_output_path(path, None)?;
     let (building, default_groups) =
-        ai_revit_core::configured_fixture_input(kind).map_err(core_error)?;
+        ai_cad_core::configured_fixture_input(kind).map_err(core_error)?;
     let foundation_groups = match foundation_groups {
         Some(groups) => groups,
         None => default_groups,
@@ -853,17 +853,17 @@ fn checked_output_path(path: &str, source_path: Option<&Path>) -> CliResult<Path
     if path.trim().is_empty() {
         return Err(CliError::new("invalid_output_path", "output path is empty"));
     }
-    let root = env::var_os("AI_REVIT_SC_OUTPUT_ROOT").ok_or_else(|| {
+    let root = env::var_os("AI_CAD_SC_OUTPUT_ROOT").ok_or_else(|| {
         CliError::new(
             "output_root_required",
-            "AI_REVIT_SC_OUTPUT_ROOT must name the allowed output directory",
+            "AI_CAD_SC_OUTPUT_ROOT must name the allowed output directory",
         )
     })?;
     let root = fs::canonicalize(PathBuf::from(root))?;
     if !root.is_dir() {
         return Err(CliError::new(
             "invalid_output_root",
-            "AI_REVIT_SC_OUTPUT_ROOT is not a directory",
+            "AI_CAD_SC_OUTPUT_ROOT is not a directory",
         ));
     }
 
@@ -879,7 +879,7 @@ fn checked_output_path(path: &str, source_path: Option<&Path>) -> CliResult<Path
     if !canonical_parent.starts_with(&root) {
         return Err(CliError::new(
             "output_path_escape",
-            "output parent is outside AI_REVIT_SC_OUTPUT_ROOT",
+            "output parent is outside AI_CAD_SC_OUTPUT_ROOT",
         ));
     }
     let destination = canonical_parent.join(file_name);
@@ -1023,7 +1023,7 @@ fn runtime_identity() -> CliResult<SourceIdentity> {
         hasher.update(&buffer[..count]);
     }
     let executable_sha256 = lower_hex(&hasher.finalize());
-    let source_manifest_sha256 = option_env!("AI_REVIT_SC_COMPILED_SOURCE_MANIFEST_SHA256")
+    let source_manifest_sha256 = option_env!("AI_CAD_SC_COMPILED_SOURCE_MANIFEST_SHA256")
         .filter(|value| is_sha256(value) && value.bytes().any(|byte| byte != b'0'))
         .map(|value| value.to_owned());
     let source_label = if source_manifest_sha256.is_some() {

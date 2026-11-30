@@ -1,7 +1,7 @@
 //! Shared engineering command/solver boundary for the native UI and loopback API.
 //! A bounded derived cache never participates in document history or authority.
 use super::*;
-use ai_revit_core::engineering::{AnalysisCaseId, EngineeringCommand, SlopeAnalysisCase};
+use ai_cad_core::engineering::{AnalysisCaseId, EngineeringCommand, SlopeAnalysisCase};
 use geotech_core::{
     CandidateSearchResult, CandidateSearchSpec, GeotechError, SlopeAnalysisInput,
     SlopeAnalysisResult,
@@ -402,7 +402,7 @@ impl App {
         let document = self
             .document
             .as_ref()
-            .ok_or("create or open an AI Revit document first")?;
+            .ok_or("create or open an AI CAD document first")?;
         let revision = document.revision();
         let document_id = document.document_uuid.to_string();
         let mut apply = params.clone();

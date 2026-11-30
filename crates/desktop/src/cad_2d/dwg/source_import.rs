@@ -5,9 +5,17 @@ use super::*;
 pub(crate) fn read_acadsharp_ui_source(params: &Value) -> Result<CadReadResult, String> {
     let path = string(params, "path", 32768)?;
     let (canonical, bytes) = FilePolicy::from_environment()?.read(Path::new(path), Kind::AcadSharp.limit())?;
-    let options = parse_options(Kind::AcadSharp, params, &canonical)?;
-    let config = AcadSharpConfig::from_env().map_err(|error| error.to_string())?;
-    read_acadsharp(&config, cad_source_format(&options)?, &bytes)
+    App::drawing_acadsharp_ui_read_selected(params, &canonical, &bytes)
+}
+
+impl App {
+    pub(crate) fn drawing_acadsharp_ui_read_selected(
+        params: &Value, canonical: &Path, bytes: &[u8],
+    ) -> Result<CadReadResult, String> {
+        let options = parse_options(Kind::AcadSharp, params, canonical)?;
+        let config = AcadSharpConfig::from_env().map_err(|error| error.to_string())?;
+        read_acadsharp(&config, cad_source_format(&options)?, bytes)
+    }
 }
 
 pub(super) fn validate_acadsharp_read(

@@ -4,7 +4,7 @@
 //! trapezoids; exposed boundary edges are derived independently from material
 //! transitions, so cell T junctions cannot create spurious side faces.
 
-use ai_revit_core::Point2;
+use ai_cad_core::Point2;
 use std::collections::HashMap;
 
 const MAX_EDGES: usize = 2_048;

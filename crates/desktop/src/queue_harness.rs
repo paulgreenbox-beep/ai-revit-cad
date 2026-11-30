@@ -90,7 +90,7 @@ fn read_control<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String
 /// Called before binding the API socket. An invalid requested harness fails closed.
 pub(super) fn initialize() -> Result<(), String> {
     let result = HARNESS.get_or_init(|| {
-        let Some(directory) = std::env::var_os("AI_REVIT_NATIVE_HARNESS_DIR") else {
+        let Some(directory) = std::env::var_os("AI_CAD_NATIVE_HARNESS_DIR") else {
             return Ok(None);
         };
         let directory = std::fs::canonicalize(directory).map_err(|e| e.to_string())?;
@@ -273,7 +273,7 @@ pub(super) fn after_reply(request: &ApiCommand, capture: impl FnOnce() -> Value)
 }
 
 // Read scalar identity and the process counter only. Never refresh owners here.
-pub(super) fn owner_order_capture(document: Option<&ai_revit_core::Document>, open_generation: u64) -> Option<Value> {
+pub(super) fn owner_order_capture(document: Option<&ai_cad_core::Document>, open_generation: u64) -> Option<Value> {
     let _ = harness()?; // A disabled harness has no capture/identity side effects.
     let serial = crate::circular_owner_order::snapshot();
     Some(json!({

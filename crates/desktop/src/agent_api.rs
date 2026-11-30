@@ -1,4 +1,4 @@
-//! Loopback JSON-line API transport for the AI Revit desktop app.
+//! Loopback JSON-line API transport for the AI CAD desktop app.
 //!
 //! Each TCP connection carries one UTF-8 JSON object terminated by a newline
 //! and receives one JSON response line. Requests are dispatched to the UI
@@ -35,7 +35,7 @@ pub fn api_addr() -> String {
     { return crate::linux_lifecycle_wire::ENDPOINT.into(); }
     #[cfg(not(target_os = "linux"))]
     {
-    let port = std::env::var("AI_REVIT_API_PORT")
+    let port = std::env::var("AI_CAD_API_PORT")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port != 0)
@@ -115,7 +115,7 @@ pub fn start_server() -> Result<Receiver<ApiCommand>, String> {
     #[cfg(target_os = "linux")]
     {
         crate::linux_lifecycle_wire::trusted()?;
-        if let Ok(port) = std::env::var("AI_REVIT_API_PORT") {
+        if let Ok(port) = std::env::var("AI_CAD_API_PORT") {
             crate::linux_lifecycle_wire::ensure(port == "48728", "LIFECYCLE_PORT_OVERRIDE_REFUSED")?;
         }
     }
@@ -123,7 +123,7 @@ pub fn start_server() -> Result<Receiver<ApiCommand>, String> {
     crate::queue_harness::initialize()?;
     let address = api_addr();
     let listener = TcpListener::bind(&address)
-        .map_err(|error| format!("cannot bind AI Revit API at {address}: {error}"))?;
+        .map_err(|error| format!("cannot bind AI CAD API at {address}: {error}"))?;
     let (sender, receiver) = mpsc::sync_channel(8);
 
     std::thread::Builder::new()
@@ -133,13 +133,13 @@ pub fn start_server() -> Result<Receiver<ApiCommand>, String> {
                 match incoming {
                     Ok(stream) => handle_client(stream, &sender),
                     Err(error) => {
-                        eprintln!("AI Revit API accept failed: {error}");
+                        eprintln!("AI CAD API accept failed: {error}");
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 }
             }
         })
-        .map_err(|error| format!("cannot start AI Revit API: {error}"))?;
+        .map_err(|error| format!("cannot start AI CAD API: {error}"))?;
 
     Ok(receiver)
 }
@@ -232,7 +232,7 @@ fn handle_client_with_timeout(
         .set_read_timeout(Some(READ_TIMEOUT))
         .and_then(|_| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
     {
-        eprintln!("AI Revit API could not set socket timeouts: {error}");
+        eprintln!("AI CAD API could not set socket timeouts: {error}");
         return;
     }
 
@@ -267,9 +267,9 @@ fn handle_client_with_timeout(
                     request_id,
                     match error {
                         mpsc::TrySendError::Full(_) => {
-                            "AI Revit request queue is full; request was not executed"
+                            "AI CAD request queue is full; request was not executed"
                         }
-                        mpsc::TrySendError::Disconnected(_) => "AI Revit UI is unavailable",
+                        mpsc::TrySendError::Disconnected(_) => "AI CAD UI is unavailable",
                     },
                 )
             } else {
@@ -304,7 +304,7 @@ fn handle_client_with_timeout(
                             );
                             failure(
                                 request_id,
-                                "AI Revit request expired before execution; no UI effect was dispatched",
+                                "AI CAD request expired before execution; no UI effect was dispatched",
                             )
                         } else {
                             // An executing atomic transaction cannot be cancelled or
@@ -331,7 +331,7 @@ fn handle_client_with_timeout(
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        failure(request_id, "AI Revit UI did not return a reply")
+                        failure(request_id, "AI CAD UI did not return a reply")
                     }
                 }
             }
@@ -342,7 +342,7 @@ fn handle_client_with_timeout(
     let encoded = match serde_json::to_vec(&response) {
         Ok(encoded) => encoded,
         Err(error) => {
-            eprintln!("AI Revit API response serialization failed: {error}");
+            eprintln!("AI CAD API response serialization failed: {error}");
             return;
         }
     };
@@ -351,19 +351,19 @@ fn handle_client_with_timeout(
     if let Err(error) = bounded_write(&mut stream, &encoded, deadline)
         .and_then(|_| bounded_write(&mut stream, b"\n", deadline))
     {
-        eprintln!("AI Revit API response write failed: {error}");
+        eprintln!("AI CAD API response write failed: {error}");
     }
 }
 
 fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
     let mut copy = stream.try_clone().map_err(|error| ApiFailure {
         id: Value::Null,
-        message: format!("cannot read AI Revit API socket: {error}"),
+        message: format!("cannot read AI CAD API socket: {error}"),
     })?;
     let line = bounded_request_line(&mut copy, Instant::now() + READ_TIMEOUT).map_err(|error| {
         ApiFailure {
             id: Value::Null,
-            message: format!("cannot read AI Revit API request: {error}"),
+            message: format!("cannot read AI CAD API request: {error}"),
         }
     })?;
 
@@ -376,30 +376,30 @@ fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
     if payload_len > MAX_REQUEST_BYTES {
         return Err(ApiFailure {
             id: Value::Null,
-            message: "AI Revit API request exceeds 1 MiB".to_owned(),
+            message: "AI CAD API request exceeds 1 MiB".to_owned(),
         });
     }
     if line.is_empty() {
         return Err(ApiFailure {
             id: Value::Null,
-            message: "AI Revit API request is empty".to_owned(),
+            message: "AI CAD API request is empty".to_owned(),
         });
     }
     if !has_newline {
         return Err(ApiFailure {
             id: Value::Null,
-            message: "AI Revit API request must end with a newline".to_owned(),
+            message: "AI CAD API request must end with a newline".to_owned(),
         });
     }
 
     let request: Value =
         serde_json::from_slice(&line[..payload_len]).map_err(|error| ApiFailure {
             id: Value::Null,
-            message: format!("invalid AI Revit API JSON request: {error}"),
+            message: format!("invalid AI CAD API JSON request: {error}"),
         })?;
     let object = request.as_object().ok_or_else(|| ApiFailure {
         id: Value::Null,
-        message: "AI Revit API request must be a JSON object".to_owned(),
+        message: "AI CAD API request must be a JSON object".to_owned(),
     })?;
     #[cfg(target_os = "linux")]
     if object.get("method").and_then(Value::as_str)
@@ -430,7 +430,7 @@ fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
     circular_ingress_guard(object)?;
     let id = object.get("id").cloned().ok_or_else(|| ApiFailure {
         id: Value::Null,
-        message: "AI Revit API request needs an id".to_owned(),
+        message: "AI CAD API request needs an id".to_owned(),
     })?;
     if let Some(version) = object.get("version") {
         #[cfg(target_os = "linux")]
@@ -441,7 +441,7 @@ fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
         if version.as_u64() != Some(expected_version) {
             return Err(ApiFailure {
                 id,
-                message: format!("unsupported AI Revit API version; expected {expected_version}"),
+                message: format!("unsupported AI CAD API version; expected {expected_version}"),
             });
         }
     }
@@ -452,7 +452,7 @@ fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
         .map(str::to_owned)
         .ok_or_else(|| ApiFailure {
             id: id.clone(),
-            message: "AI Revit API request needs a non-empty method".to_owned(),
+            message: "AI CAD API request needs a non-empty method".to_owned(),
         })?;
     let token = match object.get("token") {
         None | Some(Value::Null) => None,
@@ -460,7 +460,7 @@ fn read_request(stream: &TcpStream) -> Result<ApiRequest, ApiFailure> {
         Some(_) => {
             return Err(ApiFailure {
                 id,
-                message: "AI Revit API token must be a string".to_owned(),
+                message: "AI CAD API token must be a string".to_owned(),
             });
         }
     };
@@ -486,7 +486,7 @@ fn bounded_request_line(stream: &mut TcpStream, deadline: Instant) -> Result<Vec
             .map_err(|e| e.to_string())?;
         let budget = (MAX_REQUEST_BYTES + 1).saturating_sub(line.len());
         if budget == 0 {
-            return Err("AI Revit API request exceeds 1 MiB".into());
+            return Err("AI CAD API request exceeds 1 MiB".into());
         }
         let capacity = budget.min(chunk.len());
         let n = stream
@@ -876,10 +876,10 @@ mod unified_transport_tests {
 
 fn normalize_reply(mut reply: Value, id: Value) -> Value {
     let Some(object) = reply.as_object_mut() else {
-        return failure(id, "AI Revit UI returned an invalid API reply");
+        return failure(id, "AI CAD UI returned an invalid API reply");
     };
     if object.get("ok").and_then(Value::as_bool).is_none() {
-        return failure(id, "AI Revit UI returned an invalid API reply");
+        return failure(id, "AI CAD UI returned an invalid API reply");
     }
     object.insert("id".to_owned(), id);
     reply

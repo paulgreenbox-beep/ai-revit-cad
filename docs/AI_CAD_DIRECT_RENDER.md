@@ -1,8 +1,6 @@
-# AI-REVIT-DIRECT-RENDER-001
+# AI CAD Direct Render
 
-Base: `0d831a54201c349bee9c725238c49e9f690b156c`, isolated physical worktree
-`work/ai-revit-direct-render-001`, branch `feature/ai-revit-direct-render-001`.
-The prior DWG/Sheets checkout, EXE and evidence remain preserved.
+The command-line tool reads and renders AI CAD project copies from the source workspace.
 
 CHEAPEST_VERIFICATION_PATH: L0/L1 command, clash, scene and CPU-render crates;
 then L3 real CLI processes, source-bound execution, independent PNG/ID/depth
@@ -12,7 +10,7 @@ Makepad GUI or GPU acceptance is required for this headless milestone.
 Dependency direction:
 
 ```text
-ai_revit_direct -> cad_command_core -> existing AI Revit Document
+ai_cad_direct -> cad_command_core -> existing AI CAD Document
                 -> cad_scene_core -> GeometryCache + existing domain builders
                 -> clash_core -> viewer_core (CPU math only)
                 -> cad_render_core -> viewer_core + PNG
@@ -48,12 +46,12 @@ renderer; it is not a second persistent drawing/model authority.
 From this physical repository root, with the pinned SDK already bootstrapped:
 
 ```powershell
-New-Item -ItemType Directory -Force artifacts/direct | Out-Null
-$env:AI_REVIT_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256 = python tools/source_fingerprint.py --manifest artifacts/direct/source.json
-cargo build --locked -p ai_revit_direct --bin ai-revit-direct -j1
-./target/debug/ai-revit-direct.exe emit-demo before artifacts/direct/request.json
-./target/debug/ai-revit-direct.exe run artifacts/direct/request.json --output artifacts/direct/before --source-manifest artifacts/direct/source.json
-./target/debug/ai-revit-direct.exe inspect artifacts/direct/before/project.native.json
+New-Item -ItemType Directory -Force target/direct-demo | Out-Null
+$env:AI_CAD_DIRECT_COMPILED_SOURCE_MANIFEST_SHA256 = python tools/source_fingerprint.py --manifest target/direct-demo/source.json
+cargo build --locked -p ai_cad_direct --bin ai-cad-direct -j1
+./target/debug/ai-cad-direct.exe emit-demo before target/direct-demo/request.json
+./target/debug/ai-cad-direct.exe run target/direct-demo/request.json --output target/direct-demo/before --source-manifest target/direct-demo/source.json
+./target/debug/ai-cad-direct.exe inspect target/direct-demo/before/project.native.json
 ```
 
 Use a new manifest/output path for each attempt. Changing application source,
@@ -91,7 +89,7 @@ example. For an existing project, `project` is:
 ```
 
 Each batch has version 1, a command ID, expected revision, expected fingerprint
-and existing `ai_revit_core::Command` operations. An existing project's edit
+and existing `ai_cad_core::Command` operations. An existing project's edit
 batches require exact fingerprints. Creation can use a recorded `fresh_run_chain`
 because its UUID is newly generated; every produced revision is fingerprinted.
 An omitted `batches` list means read-only scene generation, not Analyze. A failed
@@ -176,8 +174,8 @@ not acquire a verified classification.
 
 ```powershell
 $env:RUST_MIN_STACK = '16777216'
-cargo test --locked -p cad_command_core -p clash_core -p cad_scene_core -p cad_render_core -p ai_revit_direct -j1
-python tools/verify-direct-flow.py --executable target/debug/ai-revit-direct.exe --manifest artifacts/direct/source.json --output artifacts/direct/verification
+cargo test --locked -p cad_command_core -p clash_core -p cad_scene_core -p cad_render_core -p ai_cad_direct -j1
+python tools/verify-direct-flow.py --executable target/debug/ai-cad-direct.exe --manifest target/direct-demo/source.json --output target/direct-demo/verification
 ```
 
 The Python verifier requires Pillow. It launches real separate CLI processes,
@@ -189,6 +187,5 @@ Save/Open in a new PID. Scene images, ID maps, SVG and native bytes must reprodu
 exactly on Open. Analytical geometry fixtures separately cover AABB false
 positives, containment, touching, 30 mm clearance and explicit joints.
 
-Measured local acceptance, executable/source hashes and real images belong in
-`artifacts/ai-revit-direct-render-001/`, not in inherited GEO or native badges.
-All normative/structural/geotechnical acceptance remains separate.
+The verification outputs belong to the executable and source hashes recorded by
+the verifier. Engineering and native desktop acceptance require separate tests.

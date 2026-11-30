@@ -1,7 +1,7 @@
 //! Independent-process Native8 fixture: run `create project.json output.pdf`,
 //! then launch a new process with `open project.json reopened.pdf` and compare
 //! the printed PDF/source hashes. Root owns execution and visual verification.
-use ai_revit_core::*;
+use ai_cad_core::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{env, fs::{self, OpenOptions}, io::Write, path::Path};
@@ -51,7 +51,7 @@ fn fixture(multipage: bool) -> Result<Document, Box<dyn std::error::Error>> {
     commit(&mut document, "paper-sheet", vec![Command::Sheets(SheetCommand::UpsertSheet { sheet: Sheet {
         id: sheet_id, name: "KM-01".into(), paper: PaperFormat::default(), template_id: Some(template_id),
         decoration: Default::default(),
-        title_block: TitleBlockFields { project_name: "SYNTHETIC STEEL FRAME".into(), sheet_number: "KM-01".into(), sheet_title: "Plan / section".into(), date: "2026-10-27".into(), revision: "A".into(), drawn_by: "AI Revit CAD fixture".into() },
+        title_block: TitleBlockFields { project_name: "SYNTHETIC STEEL FRAME".into(), sheet_number: "KM-01".into(), sheet_title: "Plan / section".into(), date: "2026-10-27".into(), revision: "A".into(), drawn_by: "AI CAD fixture".into() },
         viewports: vec![], annotations: vec![], revision: 0,
     } })])?;
     let start = document.next_sheet_operation_id();

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ai_revit_core::{
+use ai_cad_core::{
     EngineeringApprovalStatus, EngineeringSnapshotId, EngineeringSnapshotStatus,
     GeoFoundationAnalysisSnapshot, GeoFoundationGroundMap, GeoFoundationLayoutState,
     GeoFoundationSourceRevision,
@@ -1798,7 +1798,7 @@ fn add_foundation_layout_scene(
             .layout
             .elements
             .iter()
-            .find(|placement| ai_revit_core::placement_id(placement) == element.id.as_str())
+            .find(|placement| ai_cad_core::placement_id(placement) == element.id.as_str())
             .ok_or_else(|| format!("placement {} missing from source layout", element.id.as_str()))?;
         if let foundation_core::FoundationPlacement::Stepped { id, tiers } = placement {
             for tier in &element.tiers {
@@ -1904,7 +1904,7 @@ fn current_foundation_snapshot<'a>(
         .layout
         .elements
         .iter()
-        .find(|placement| ai_revit_core::placement_id(placement) == snapshot.input.foundation_id);
+        .find(|placement| ai_cad_core::placement_id(placement) == snapshot.input.foundation_id);
     let linked_selection = layout.input.ground_links.get(&snapshot.input.foundation_id);
     let Some(placement) = placement else {
         status.push("FOUNDATION RESULT HOLD · source placement is absent.".into());
@@ -1962,7 +1962,7 @@ fn current_foundation_snapshot_for_pick<'a>(
         .layout
         .elements
         .iter()
-        .find(|placement| ai_revit_core::placement_id(placement) == snapshot.input.foundation_id)
+        .find(|placement| ai_cad_core::placement_id(placement) == snapshot.input.foundation_id)
         .ok_or_else(|| "validated FoundationPlacement disappeared".to_string())?;
     Ok(Some((snapshot, placement)))
 }
@@ -1980,7 +1980,7 @@ fn add_foundation_result_scene(
         .layout
         .elements
         .iter()
-        .find(|placement| ai_revit_core::placement_id(placement) == snapshot.input.foundation_id)
+        .find(|placement| ai_cad_core::placement_id(placement) == snapshot.input.foundation_id)
         .ok_or_else(|| "matched placement disappeared".to_string())?;
     if snapshot.foundation_result.cells.len() > foundation_core::MAX_MESH_CELLS {
         return Err("foundation result exceeds Foundation Core cell limit".into());
@@ -2196,7 +2196,7 @@ fn validate_foundation_ground_map<'a>(
         .layout
         .elements
         .iter()
-        .find(|placement| ai_revit_core::placement_id(placement) == map.foundation_id.as_str())
+        .find(|placement| ai_cad_core::placement_id(placement) == map.foundation_id.as_str())
         .ok_or_else(|| "cached map placement is absent from the current layout".to_string())?;
     if source_placement != &map.placement {
         return Err("cached map placement differs from the current layout placement".into());
@@ -2229,9 +2229,9 @@ fn validate_foundation_ground_map<'a>(
     let cell_count = map
         .nx
         .checked_mul(map.ny)
-        .filter(|count| *count > 0 && *count <= ai_revit_core::MAX_GEO_FOUNDATION_MAP_CELLS)
+        .filter(|count| *count > 0 && *count <= ai_cad_core::MAX_GEO_FOUNDATION_MAP_CELLS)
         .ok_or_else(|| "cached map grid exceeds its 1..4096 cell limit".to_string())?;
-    if map.cells.len() != cell_count || map.cells.len() > ai_revit_core::MAX_GEO_FOUNDATION_MAP_CELLS {
+    if map.cells.len() != cell_count || map.cells.len() > ai_cad_core::MAX_GEO_FOUNDATION_MAP_CELLS {
         return Err("cached map cell count does not match the bounded grid dimensions".into());
     }
     if map.sampling_policy.is_empty()
@@ -2361,14 +2361,14 @@ fn validate_foundation_ground_map<'a>(
     })
 }
 
-fn known_base_ige(cell: &ai_revit_core::GeoFoundationMapCell) -> Option<&IgeId> {
+fn known_base_ige(cell: &ai_cad_core::GeoFoundationMapCell) -> Option<&IgeId> {
     (cell.status == QueryStatus::Known && cell.base_ige_ids.len() == 1)
         .then(|| &cell.base_ige_ids[0])
 }
 
 fn foundation_ground_map_cell_corners(
     ground_map: &ValidatedFoundationGroundMap<'_>,
-    cell: &ai_revit_core::GeoFoundationMapCell,
+    cell: &ai_cad_core::GeoFoundationMapCell,
 ) -> [[f64; 2]; 4] {
     let column = cell.index % ground_map.map.nx;
     let row = cell.index / ground_map.map.nx;
@@ -2544,7 +2544,7 @@ fn draw_foundation_samples(
     };
     let layout = input.layout.ok_or_else(|| "validated foundation layout disappeared".to_string())?;
     let placement = layout.input.layout.elements.iter()
-        .find(|placement| ai_revit_core::placement_id(placement) == snapshot.input.foundation_id)
+        .find(|placement| ai_cad_core::placement_id(placement) == snapshot.input.foundation_id)
         .ok_or_else(|| "validated foundation placement disappeared".to_string())?;
     let pressure_view = input.options.view == GeoViewMode::Pressure2D;
     let values: Vec<f64> = snapshot.foundation_result.cells.iter()
@@ -3219,9 +3219,6 @@ fn draw_polygon(
 
 fn hold_layer(camera: &Camera2D, title: &str, footer: &str) -> AnalysisCanvasLayer {
     AnalysisCanvasLayer {
-        rasters: Vec::new(),
-        triangles: Vec::new(),
-        segments: Vec::new(),
         labels: vec![
             ScreenLabel {
                 position: Point2::new(16.0, 24.0),
@@ -3236,7 +3233,19 @@ fn hold_layer(camera: &Camera2D, title: &str, footer: &str) -> AnalysisCanvasLay
                 placement: ScreenLabelPlacement::Footer,
             },
         ],
+        ..AnalysisCanvasLayer::default()
     }
+}
+
+#[test]
+fn hold_layer_outputs_only_the_diagnostic_labels() {
+    let camera = Camera2D::new(1000.0, 600.0);
+    let layer = hold_layer(&camera, "Missing input", "Review the source");
+    assert!(layer.triangles.is_empty());
+    assert!(layer.segments.is_empty());
+    assert_eq!(layer.labels.len(), 2);
+    assert_eq!(layer.labels[0].text, "Missing input");
+    assert_eq!(layer.labels[1].position, Point2::new(16.0, 582.0));
 }
 
 fn charge_canvas(budget: &mut RenderBudget, count: usize) -> Result<(), String> {

@@ -18,6 +18,11 @@ impl SectionBounds {
         self.0.map(|value| value.to_string()).join(",")
     }
 
+    pub(super) fn contains_surface_point(self, point: [f64; 3]) -> bool {
+        self.valid()
+            && (0..3).all(|i| point[i] >= self.0[i] - 1e-7 && point[i] <= self.0[i + 3] + 1e-7)
+    }
+
     pub(super) fn same_request(a: Option<Self>, b: Option<Self>) -> bool {
         match (a, b) {
             (None, None) => true,

@@ -1,7 +1,7 @@
 # `cad_command_core` contract
 
 `cad_command_core` is the pure typed transaction boundary over the existing
-`ai_revit_core::Document`. It adds no document format, geometry solver, LLM,
+`ai_cad_core::Document`. It adds no document format, geometry solver, LLM,
 transport, renderer, or desktop dependency.
 
 ## Public API
@@ -12,7 +12,7 @@ pub struct CommandBatch {
     pub command_id: String,
     pub expected_revision: u64,
     pub expected_fingerprint: Option<String>,
-    pub commands: Vec<ai_revit_core::Command>,
+    pub commands: Vec<ai_cad_core::Command>,
 }
 
 pub fn document_fingerprint(document: &Document) -> Result<String, CoreError>;

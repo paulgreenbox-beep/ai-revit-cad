@@ -1,7 +1,7 @@
 //! Two-process parameter/history persistence proof. Explicit native modes
 //! require real OCCT construction and independent volume checks. No GUI, site
 //! or engineering acceptance is asserted by this synthetic fixture.
-use ai_revit_core::*;
+use ai_cad_core::*;
 use solid_core::SolidGeometryBackend;
 use std::error::Error;
 use std::path::Path;

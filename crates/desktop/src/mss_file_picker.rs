@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 const FOLDER_ID: &str = "cad-owned-artifacts";
 const FILE_TYPE: &str = "ai-revit-project";
-const SUFFIX: &str = ".airevit.json";
+const SUFFIX: &str = ".ai-cad.json";
 const DIALOG_FILE_LIMIT: u64 = 128 * 1024;
 
 #[derive(Clone, Copy, Serialize)]
@@ -73,8 +73,16 @@ impl Picker {
         self.last_status
     }
 
+    pub(super) fn operation_pending(&self) -> bool {
+        self.pending.is_some() || matches!(self.last_status, Some("opening" | "saving"))
+    }
+
     pub(super) fn complete_dwg_save(&mut self, ok: bool) {
         self.last_status = Some(if ok { "saved" } else { "refused" });
+    }
+
+    pub(super) fn complete_dwg_open(&mut self, ok: bool) {
+        self.last_status = Some(if ok { "opened" } else { "refused" });
     }
 }
 
@@ -107,7 +115,7 @@ fn canonical_local(path: &Path) -> Result<PathBuf, String> {
 fn is_native_filename(name: &str) -> bool {
     let lowercase = name.to_ascii_lowercase();
     let accepted = lowercase == "ai-revit.json"
-        || [SUFFIX, ".ai-revit.json"]
+        || [SUFFIX, ".airevit.json", ".ai-revit.json"]
             .iter()
             .any(|suffix| lowercase.len() > suffix.len() && lowercase.ends_with(*suffix));
     accepted
@@ -262,7 +270,7 @@ fn launch_picker(
     } else if dwg {
         "NX-W-L-300-MSS-copy.dwg"
     } else {
-        "Проект.airevit.json"
+        "Проект.ai-cad.json"
     };
     let payload = match mode {
         Mode::Open => json!({"version":1,"mode":"open","file_type":file_type,"folders":[]}),
@@ -337,14 +345,15 @@ impl App {
     }
 
     pub(super) fn start_mss_file_picker(&mut self, cx: &mut Cx, mode: Mode) {
-        if self.mss_picker.pending.is_some() || self.mss_picker.last_status == Some("saving") {
+        if self.mss_picker.operation_pending() {
             return;
         }
         let Some(document) = &self.document else {
             return;
         };
         let dwg = self.mss_dwg_picker();
-        let grid = self.drawing_sheets_ui.mss_dwg_grid.as_ref();
+        let grid = self.drawing_sheets_ui.mss_dwg_grid.as_ref()
+            .filter(|_| self.sheets_mss_dwg_grid_ready());
         let stamp = if dwg && matches!(mode, Mode::Save) {
             if self.sheets_native_anchor_open() {
                 let Some((generation, output_sha256)) = self.sheets_native_anchor_stamp(cx) else {
@@ -449,8 +458,8 @@ impl App {
                 if job.dwg {
                     let (path, bytes) = policy.read(&path, file_guard::MAX_DXF_BYTES)?;
                     if !bytes.starts_with(b"AC1032") { return Err("Пилот рассчитан на исходный DWG AC1032.".into()); }
-                    self.sheets_open_mss_dwg(cx, &path)?;
-                    return Ok("opened");
+                    self.sheets_open_mss_dwg(cx, path, bytes, true)?;
+                    return Ok("opening");
                 }
                 let (_, bytes) = policy.read(&path, file_guard::MAX_PROJECT_BYTES)?;
                 let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
@@ -519,6 +528,7 @@ mod tests {
     fn mss_picker_accepts_native_project_suffix_only() {
         assert!(is_native_filename("Начало проекта.airevit.json"));
         assert!(is_native_filename("Начало проекта.ai-revit.json"));
+        assert!(is_native_filename("Начало проекта.ai-cad.json"));
         assert!(is_native_filename("ai-revit.json"));
         assert!(!is_native_filename("проект.json"));
         assert!(!is_native_filename("слой.dwg"));

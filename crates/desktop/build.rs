@@ -7,6 +7,6 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
-        println!("cargo:rustc-link-arg-bin=ai_revit_desktop=/STACK:8388608");
+        println!("cargo:rustc-link-arg-bin=ai_cad_desktop=/STACK:8388608");
     }
 }

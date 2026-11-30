@@ -1,9 +1,9 @@
 [package]
-name = "ai_revit_core"
+name = "ai_cad_core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Provisional persistent document and parametric model core for AI Revit"
+description = "Provisional persistent document and parametric model core for AI CAD"
 
 [features]
 # Explicit synthetic archive setup for tests/examples; absent from delivery builds.

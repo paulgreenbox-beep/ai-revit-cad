@@ -1,6 +1,6 @@
 //! Fresh v0.5 acceptance/performance inputs. This executable never opens or
 //! overwrites historical fixtures. The caller supplies an absolute output root.
-use ai_revit_core::*;
+use ai_cad_core::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

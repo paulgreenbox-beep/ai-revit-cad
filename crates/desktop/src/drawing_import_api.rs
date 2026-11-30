@@ -6,7 +6,7 @@ mod dwg_source;
 pub(super) use dwg_source::read_acadsharp_ui_source;
 use dwg_source::*;
 use crate::file_guard::{FilePolicy, MAX_DXF_BYTES, MAX_LAB_BYTES};
-use ai_revit_core::{LabImportPreview, ProjectObjectRef};
+use ai_cad_core::{LabImportPreview, ProjectObjectRef};
 use cad_interop::acadsharp::{
     read_cad, AcadSharpConfig, CadDrawing, CadEntity, CadReadResult, CadSourceFormat,
     MAX_CAD_SOURCE_BYTES,
@@ -213,12 +213,13 @@ impl App {
             return Err("commit requires the space_handle selected in the CAD preview".into());
         }
         let requested_drawing = optional_drawing(params)?;
+        let internal_read_only_preview = kind == Kind::AcadSharp && !committing && completed_read.is_some();
         let drawing = if kind != Kind::Lab {
-            Some(
-                requested_drawing
-                    .or_else(|| self.drafting_current_drawing_id())
-                    .ok_or("CAD import requires an existing drawing_id")?,
-            )
+            let drawing = requested_drawing.or_else(|| self.drafting_current_drawing_id());
+            if drawing.is_none() && !internal_read_only_preview {
+                return Err("CAD import requires an existing drawing_id".into());
+            }
+            drawing
         } else {
             None
         };
@@ -273,6 +274,10 @@ impl App {
                 acadsharp_config.as_ref(),
                 completed_read,
             )?;
+            if drawing.is_none() && internal_read_only_preview {
+                return Ok(json!({"preview":plan.summary,"context":plan.binding,
+                    "mapping":dxf_mapping_page(&plan, None, page)}));
+            }
             let (key, plan) = registry()
                 .lock()
                 .map_err(|_| "preview registry is unavailable")?
@@ -472,28 +477,29 @@ impl App {
                 }).transpose()?,
             )?;
             canonicalize_acadsharp_projection(&mut projection)?;
-            let target = drawing.ok_or("CAD target drawing missing")?;
             let accepted_losses = options
                 .get("accept_critical_losses")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let batch = projection.to_batch(target, accepted_losses).and_then(|mut batch| {
-                let report = batch
-                    .source
-                    .report
-                    .as_object_mut()
-                    .ok_or("AcadSharp provenance report is not an object")?;
-                report.insert("runtime_sha256".into(), json!(result.runtime_sha256));
-                report.insert("worker_sha256".into(), json!(result.worker_sha256));
-                report.insert(
-                    "backend_library_sha256".into(),
-                    json!(result.backend_library_sha256),
-                );
-                if let Some(edit) = &dynamic_edit {
-                    report.insert("dynamic_visibility_edit_v1".into(), json!(edit));
-                }
-                Ok(batch)
-            });
+            let batch = drawing.ok_or_else(|| "Создайте чертёж в 2D для импорта.".to_owned())
+                .and_then(|target| projection.to_batch(target, accepted_losses))
+                .and_then(|mut batch| {
+                    let report = batch
+                        .source
+                        .report
+                        .as_object_mut()
+                        .ok_or_else(|| "AcadSharp provenance report is not an object".to_owned())?;
+                    report.insert("runtime_sha256".into(), json!(result.runtime_sha256));
+                    report.insert("worker_sha256".into(), json!(result.worker_sha256));
+                    report.insert(
+                        "backend_library_sha256".into(),
+                        json!(result.backend_library_sha256),
+                    );
+                    if let Some(edit) = &dynamic_edit {
+                        report.insert("dynamic_visibility_edit_v1".into(), json!(edit));
+                    }
+                    Ok(batch)
+                });
             let blocker = batch.as_ref().err().map(ToString::to_string);
             let commands = batch
                 .map(|batch| {
@@ -851,7 +857,7 @@ fn dxf_mapping_page(
         .map(DrawingId::new);
     let entries=plan.dxf_handles.iter().enumerate().skip(offset).take(limit).map(|(i,handle)|{
         let entity=ids.and_then(|ids|ids.get(i));
-        let qualified=entity.and_then(Value::as_str).and_then(|s|s.parse::<u64>().ok()).zip(drawing).map(|(entity_id,drawing_id)|ProjectObjectRef::Drafting{drawing_id,entity_id:ai_revit_core::DraftEntityId::new(entity_id)});
+        let qualified=entity.and_then(Value::as_str).and_then(|s|s.parse::<u64>().ok()).zip(drawing).map(|(entity_id,drawing_id)|ProjectObjectRef::Drafting{drawing_id,entity_id:ai_cad_core::DraftEntityId::new(entity_id)});
         json!({"source_entity_index":i,"source_handle":handle,"import_asset_id":asset,"project_object":qualified})
     }).collect::<Vec<_>>();
     let next = offset.saturating_add(entries.len());

@@ -26,7 +26,11 @@ The worker receives distinct process arguments. It opens an existing `.nwd`, com
 | `--rooms NWD JSON` | Candidates with classification evidence. |
 | `--catalog NWD JSON`, `--names NWD JSON` | Diagnostic tray catalog or layer names. |
 
-JSON responses include `input_sha256`. A render response also includes the requested camera and filter, optional calibrated plan transform, optional selection, requested isolation paths, section coordinates and six-face native readback. A render with active sectioning disables pixel selection. The box works along world X, Y and Z. Each worker request reopens the model.
+JSON responses include `input_sha256`. A render response also includes the requested camera and filter, optional calibrated plan transform, optional selection, requested isolation paths, section coordinates and six-face native readback. The box works along world X, Y and Z. Each worker request reopens the model.
+
+Section surface picks require the orthographic **TOP** view, verified projection, and a metre-based document. In the NWD tab use the point-pick tool. To inspect surfaces outside the tray layers, first isolate one or more source branches in the tree. With `FILTER=all` and explicit isolation the worker searches those visible branches. Otherwise, it searches the visible requested tray branches. The result uses the highest source triangle intersected by the exact camera ray within the box. The response labels the geometry scope and reports the index path, XYZ in metres and the unit normal from world-space triangle winding. Clipping caps, line and edge snaps, unsupported cameras, and partial searches are excluded. The returned triangle is reference geometry for review.
+
+When the hidden view cannot verify the pixel transform via `ProjectPoint`, the worker verifies the same TOP camera against a second raster frame with clipping temporarily disabled. The visible source bounds must fit wholly inside that frame and agree with its silhouette within two pixels. It restores and verifies all section planes and the camera before returning a pick. Isolate a smaller source branch or widen the TOP section in XY if that check fails.
 
 AI CAD launches the worker without a console, reads at most 8 MiB per PNG/JSON file and 16 KiB per diagnostic stream, and times out after 120 seconds. It removes the owned request files after processing. The view checks the reported source hash, camera, filter, isolation paths, section and actual PNG dimensions. The tree response must match the source SHA of the displayed model. The worker's camera and tree filters are unrelated to the DWG worker.
 
@@ -44,6 +48,6 @@ The worker emits a single `NWD_STATUS=...` line on standard error before the exc
 
 ## Provenance and verification
 
-`SOURCE_ORIGIN.json` records the verified Nov 25 sources carried from `nwd-section-tree-002` and the Viewer orientation cube. The new adapter extracts the worker transport from the desktop controller and adds SDK availability diagnostics to the original worker.
+`SOURCE_ORIGIN.json` preserves historical source attribution. The adapter delegates transport to the bridge crate and exposes SDK availability diagnostics.
 
-Historical source-bound verification is in the workspace evidence at `artifacts/nwd-section-tree-002`. `Verify-Worker.ps1` validated the worker and `Verify-SectionTree.ps1` verified native tree navigation and clipping on the original NWD. The earlier `artifacts/nwd-trays-001/Verify-Trays.ps1` validates picking and the editable line with the original tray-button interface. A current integrated test should address the newer tree rather than those historical buttons. The older direct Windows Makepad Remote runs passed. The original private MSS launch reported an Autodesk licensing restriction. These results describe their recorded executables and sessions.
+Native acceptance requires the supported local SDK and a licensed installation. Check tree navigation, clipping, picking and the availability diagnostics against the exact candidate and a permitted fixture. Public CI checks the transport crate without requiring the SDK or a license.

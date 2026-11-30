@@ -1,10 +1,10 @@
-//! Typed, bounded command batches for the native AI Revit document.
+//! Typed, bounded command batches for the native AI CAD document.
 //!
 //! This crate owns no document format, solver, persistence layer, or transport.
 //! It stages batches on a cloned [`Document`] and only returns the resulting
 //! project after every batch succeeds.
 
-use ai_revit_core::{
+use ai_cad_core::{
     Command, CommitReceipt, CoreError, Document, GeoFoundationCommand,
     StructuralConfiguratorCommand,
 };
@@ -401,7 +401,7 @@ fn disallowed_command(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_revit_core::{
+    use ai_cad_core::{
         BUILTIN_WALL_CLASS_ID, ElementId, ElementKind, Point2, PropertyId, PropertyValue, Unit,
         WallSpec,
     };
@@ -615,8 +615,8 @@ mod tests {
                 0,
                 None,
                 vec![Command::Engineering(
-                    ai_revit_core::EngineeringCommand::SaveCalculationSnapshot {
-                        analysis_id: ai_revit_core::AnalysisCaseId::new(1),
+                    ai_cad_core::EngineeringCommand::SaveCalculationSnapshot {
+                        analysis_id: ai_cad_core::AnalysisCaseId::new(1),
                     },
                 )],
             )],

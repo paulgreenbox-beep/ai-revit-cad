@@ -5,7 +5,7 @@
 //! path around it; queries visit only tree nodes whose AABBs overlap the query.
 
 use crate::GeometryObservationError;
-use ai_revit_core::{ClassId, ElementId, LevelId};
+use ai_cad_core::{ClassId, ElementId, LevelId};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::BTreeMap;
